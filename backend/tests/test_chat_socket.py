@@ -237,3 +237,13 @@ def test_two_users_chatting_at_once_get_their_own_replies(client):
     assert _reply(a)[0] == "echo: from A"
     ws_a.__exit__(None, None, None)
     ws_b.__exit__(None, None, None)
+
+
+def test_red_flag_message_opens_with_the_urgent_notice(client):
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "I suddenly have really bad pain in one testicle"})
+    first = conn.receive_json()
+    assert first["type"] == "delta" and "testicular torsion" in first["text"]
+    text, end = _reply(conn)
+    assert end["type"] == "done" and text.startswith("echo:")  # the model's reply follows the notice
+    ws.__exit__(None, None, None)

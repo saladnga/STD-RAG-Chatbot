@@ -27,6 +27,7 @@ sys.path.insert(0, str(APP_DIR))
 from config import settings  # noqa: E402
 from llm import DEFAULT_CHAT_MODEL, sync_client  # noqa: E402
 from retrieval import retriever  # noqa: E402
+from chat.safety import urgent_notice, urgent_system_message  # noqa: E402
 from chat.analysis import (  # noqa: E402
     build_rag_system_message,
     build_system_prompt,
@@ -49,6 +50,10 @@ def chat_reply(client, message: str) -> tuple[str, str, list, dict]:
     messages = [{"role": "system", "content": build_system_prompt(None)}]
     if context:
         messages.append({"role": "system", "content": build_rag_system_message(context)})
+    notice = urgent_notice(message)  # same red-flag step as app/api/ws.py
+    preface = f"**{notice}**\n\n" if notice else ""
+    if notice:
+        messages.append(urgent_system_message(notice))
     messages.append({"role": "user", "content": message})
 
     chat_started = time.perf_counter()
@@ -77,7 +82,7 @@ def chat_reply(client, message: str) -> tuple[str, str, list, dict]:
         "total_s": round(finished - started, 3),
         "calls": METER.calls,
     }
-    return "".join(parts), context, sources, usage
+    return preface + "".join(parts), context, sources, usage
 
 
 # Measures the RAG step's internal OpenAI calls (embedding + answer) without changing app code.

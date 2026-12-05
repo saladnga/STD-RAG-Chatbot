@@ -26,6 +26,7 @@ from store import (
 )
 from api.profile import DEFAULT_CUSTOM_MODEL, ALLOWED_CUSTOM_MODELS
 from triage.model import load_feature_spec
+from chat.safety import urgent_notice, urgent_system_message
 from chat.analysis import (
     build_system_prompt,
     build_rag_system_message,
@@ -109,6 +110,15 @@ async def _process_user_message(
     if rag_context:
         enhanced_messages.insert(-1, {"role": "system", "content": build_rag_system_message(rag_context)})
 
+    # Red flags (assault, possible torsion, severe pain with fever...): the fixed notice goes out
+    # first, before the model says anything, and is saved as part of the reply.
+    preface = ""
+    notice = urgent_notice(message_content)
+    if notice:
+        preface = f"**{notice}**\n\n"
+        await send_delta(preface)
+        enhanced_messages.insert(-1, urgent_system_message(notice))
+
     # Stream OpenAI GPT response
     ANALYSIS_TRIGGER = "ANALYZE:"
     analysis_will_trigger = False  # Initialize
@@ -143,10 +153,13 @@ async def _process_user_message(
             if chunk.choices[0].finish_reason is not None:
                 break
 
-        analysis_will_trigger = ai_response.startswith(ANALYSIS_TRIGGER)
+        analysis_will_trigger = ai_response.startswith(ANALYSIS_TRIGGER) and not preface
 
         # Only send response to frontend if analysis won't be triggered
         if not analysis_will_trigger:
+            if preface and ai_response.startswith(ANALYSIS_TRIGGER):
+                # Urgent replies never go to analysis; drop the stray trigger word.
+                ai_response = ai_response[len(ANALYSIS_TRIGGER):].lstrip()
             if not streaming_live:
                 # Short enough to never cross the live-relay threshold - send it now, one-shot.
                 if ai_response.strip():
@@ -195,6 +208,7 @@ async def _process_user_message(
     analysis_triggered = analysis_will_trigger
 
     # Only save regular response if analysis won't be triggered (analysis will save its own comprehensive response)
+    ai_response = preface + ai_response
     if not analysis_triggered:
         await save_message(current_session_id, user_id, "assistant", ai_response)
 
