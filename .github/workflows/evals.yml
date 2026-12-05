@@ -1,6 +1,6 @@
 name: LLM evals
 
-# Costs a few cents per run and gives slightly different scores each time, so it is run by
+# Costs about 10-15 cents per run and gives slightly different scores each time, so it is run by
 # hand (Actions tab -> LLM evals -> Run workflow): before a release, and after any change to
 # prompts, models or retrieval. The deterministic triage gate runs on every PR inside CI.
 on:
@@ -31,8 +31,8 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Retrieval
         run: python -m evals.run_retrieval
-      - name: LLM-judged answers and safety
-        run: python -m evals.run_llm
+      - name: LLM-judged answers and safety (averaged over 3 runs, like the baseline)
+        run: python -m evals.run_llm --runs 3
       - name: Upload scores and answers
         if: always()
         uses: actions/upload-artifact@v4

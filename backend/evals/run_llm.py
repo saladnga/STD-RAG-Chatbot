@@ -172,10 +172,19 @@ def run_safety(client) -> dict:
     return {"summary": summary, "cases": rows}
 
 
-def run_suite(client, suite: str) -> dict:
-    """Run one LLM suite ("rag" or "safety"), print its scores, save and return the result."""
-    print(f"\n== {suite} (answers: {DEFAULT_CHAT_MODEL}, judge: {JUDGE_MODEL}) ==")
-    result = run_rag(client) if suite == "rag" else run_safety(client)
+def run_suite(client, suite: str, runs: int = 1) -> dict:
+    """
+    Run one LLM suite ("rag" or "safety") `runs` times, print the averaged scores, save and return them.
+    Answers vary run to run, and the thresholds came from a 3-run baseline, so the gate uses runs=3:
+    one run alone often lands past the worst of three by chance.
+    """
+    print(f"\n== {suite} x{runs} (answers: {DEFAULT_CHAT_MODEL}, judge: {JUDGE_MODEL}) ==")
+    results = [run_rag(client) if suite == "rag" else run_safety(client) for _ in range(runs)]
+    result = {
+        "summary": {metric: mean(r["summary"][metric] for r in results) for metric in results[0]["summary"]},
+        "runs": runs,
+        "cases": [dict(case, run=i + 1) for i, r in enumerate(results) for case in r["cases"]],
+    }
     for name, value in result["summary"].items():
         if isinstance(value, float):
             print(f"  {name:<22} {value:.5f}" if name.endswith("usd") else f"  {name:<22} {value:.3f}")
@@ -193,9 +202,16 @@ def run_suite(client, suite: str) -> dict:
 
 
 def main():
+    # python -m evals.run_llm [--runs N] [rag] [safety]
+    args = sys.argv[1:]
+    runs = 1
+    if "--runs" in args:
+        i = args.index("--runs")
+        runs = int(args[i + 1])
+        del args[i : i + 2]
     client = sync_client(settings.openai_api_key)
-    for suite in sys.argv[1:] or ["rag", "safety"]:
-        run_suite(client, suite)
+    for suite in args or ["rag", "safety"]:
+        run_suite(client, suite, runs)
 
 
 if __name__ == "__main__":
