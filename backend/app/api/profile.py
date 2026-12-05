@@ -1,11 +1,14 @@
 # Signup, login and password resets happen in the browser with Firebase; this router only serves the profile.
+import asyncio
 import logging
+import time
 from fastapi import APIRouter, HTTPException, Header
+from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel
 from openai import AuthenticationError
 from llm import async_client
 from api.deps import verify_user_token
-from store import get_user_openai_settings, get_profile as load_profile, save_profile
+from store import delete_user_data, export_user, get_user_openai_settings, get_profile as load_profile, save_profile
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,42 @@ async def update_profile(profile_update: dict, authorization: str = Header(...))
         profile_update.pop(field, None)
     await save_profile(user["id"], profile_update)
     return _strip_openai_key(await load_profile(user["id"]) or {})
+
+
+@router.get("/export")
+async def export_data(authorization: str = Header(...)):
+    """Everything stored about the user, as one JSON document: profile and every chat with its messages."""
+    user = await verify_user_token(authorization.replace("Bearer ", ""))
+    if not user:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    data = await export_user(user["id"])
+    if data["profile"]:
+        _strip_openai_key(data["profile"])
+    return data
+
+
+RECENT_LOGIN_S = 5 * 60  # deleting needs the password entered this recently
+
+
+@router.delete("/account")
+async def delete_account(authorization: str = Header(...)):
+    """Deletes all the user's data, then their Firebase login. Can't be undone."""
+    user = await verify_user_token(authorization.replace("Bearer ", ""))
+    if not user:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    # A token from an old login could be someone at an unattended laptop.
+    if time.time() - user.get("auth_time", 0) > RECENT_LOGIN_S:
+        raise HTTPException(status_code=403, detail="Please enter your password again to delete your account.")
+
+    # Data first: if deleting the login then fails, a retry still works; the other order could strand data nobody can reach.
+    await delete_user_data(user["id"])
+    try:
+        await asyncio.to_thread(firebase_auth.delete_user, user["id"])
+    except firebase_auth.UserNotFoundError:
+        pass  # already gone - an earlier attempt got this far
+    logger.info("Deleted account %s", user["id"])
+    return {"deleted": True}
 
 
 # Kept small and explicit, not any string - this becomes a real API call.

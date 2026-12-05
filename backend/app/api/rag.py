@@ -12,7 +12,9 @@ import asyncio
 
 from retrieval.ingest import ingest_pdf
 from retrieval.retriever import retrieve_and_answer
-from api.deps import ALLOW_UNAUTHENTICATED_RAG_UPLOAD, ADMIN_EMAILS, enforce, require_admin_auth, require_user
+from api.deps import ALLOW_UNAUTHENTICATED_RAG_UPLOAD, ADMIN_EMAILS, DAILY_LIMIT_NOTICE, enforce, require_admin_auth, require_user
+from config import settings
+from store import use_daily_message
 
 # Set up logging
 logger = logging.getLogger(__name__)
@@ -228,6 +230,10 @@ async def ask_question(request: QuestionRequest, user: Dict = Depends(require_us
             detail="rerank_top_k must be >= max_results"
         )
     
+    # Counted only once the request is valid, so a typo doesn't use up the day's budget.
+    if not await use_daily_message(user["id"], settings.daily_message_limit):
+        raise HTTPException(status_code=429, detail=DAILY_LIMIT_NOTICE)
+
     try:
         logger.info(f"Processing question: {request.question[:100]}...")
         logger.info(f"Retrieval params: max_results={request.max_results}, similarity_threshold={request.similarity_threshold}, use_reranking={request.use_reranking}")

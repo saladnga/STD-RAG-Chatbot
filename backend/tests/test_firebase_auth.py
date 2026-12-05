@@ -22,12 +22,12 @@ def _firebase(claims=None, error=None):
 
 def test_firebase_token_gives_user_id_and_email():
     with _firebase({"uid": "fb-123", "email": "a@b.com", "email_verified": True}):
-        assert deps._verify_user_token("tok") == {"id": "fb-123", "email": "a@b.com", "email_verified": True}
+        assert deps._verify_user_token("tok") == {"id": "fb-123", "email": "a@b.com", "email_verified": True, "auth_time": 0}
 
 
 def test_unverified_email_is_dropped():
     with _firebase({"uid": "fb-123", "email": "admin@b.com", "email_verified": False}):
-        assert deps._verify_user_token("tok") == {"id": "fb-123", "email": None, "email_verified": False}
+        assert deps._verify_user_token("tok") == {"id": "fb-123", "email": None, "email_verified": False, "auth_time": 0}
 
 
 def test_rejected_token_is_401():

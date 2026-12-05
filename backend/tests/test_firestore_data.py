@@ -1,6 +1,7 @@
 """Profile endpoint behaviour, plus a real Firestore round trip when Google credentials are available."""
 
 import asyncio
+import time
 import uuid
 
 import google.auth
@@ -59,6 +60,18 @@ def test_real_firestore_round_trip():
 
             assert await store.delete_session(user_id, session["id"])
             assert await store.get_user_session(user_id) == []
+
+            assert [await store.use_daily_message(user_id, 2) for _ in range(3)] == [True, True, False]
+
+            kept = await store.get_or_create_session(user_id)
+            await store.save_message(kept["id"], user_id, "user", "export me")
+            exported = await store.export_user(user_id)
+            assert exported["profile"]["first_name"] == "Test"
+            assert [m["content"] for m in exported["sessions"][0]["messages"]] == ["export me"]
+
+            await store.delete_user_data(user_id)
+            assert await store.get_profile(user_id) is None
+            assert await store.get_user_session(user_id) == []
         finally:
             await store._fs().recursive_delete(store._user(user_id))
 
@@ -84,3 +97,44 @@ def test_profile_patch_creates_a_missing_profile(monkeypatch):
                      headers={"Authorization": "Bearer t"})
     assert r.status_code == 200
     assert r.json() == {"user_id": "new-user", "first_name": "Ava", "has_custom_openai_key": False}
+
+
+def _signed_in_as(monkeypatch, auth_time):
+    async def fake_verify(token):
+        return {"id": "u1", "email": "a@b.com", "email_verified": True, "auth_time": auth_time}
+
+    monkeypatch.setattr(profile, "verify_user_token", fake_verify)
+
+
+def test_export_hides_the_openai_key(monkeypatch):
+    async def fake_export(user_id):
+        return {"profile": {"user_id": user_id, "openai_api_key": "sk-secret"}, "sessions": []}
+
+    _signed_in_as(monkeypatch, time.time())
+    monkeypatch.setattr(profile, "export_user", fake_export)
+    body = client.get("/auth/export", headers={"Authorization": "Bearer t"}).json()
+    assert body == {"profile": {"user_id": "u1", "has_custom_openai_key": True}, "sessions": []}
+
+
+def test_delete_account_needs_a_recent_password(monkeypatch):
+    async def must_not_delete(user_id):
+        raise AssertionError("deleted with an old login")
+
+    _signed_in_as(monkeypatch, time.time() - 3600)
+    monkeypatch.setattr(profile, "delete_user_data", must_not_delete)
+    r = client.delete("/auth/account", headers={"Authorization": "Bearer t"})
+    assert r.status_code == 403
+
+
+def test_delete_account_removes_data_then_login(monkeypatch):
+    order = []
+
+    async def fake_delete_data(user_id):
+        order.append(("data", user_id))
+
+    _signed_in_as(monkeypatch, time.time())
+    monkeypatch.setattr(profile, "delete_user_data", fake_delete_data)
+    monkeypatch.setattr(profile.firebase_auth, "delete_user", lambda uid: order.append(("login", uid)))
+    r = client.delete("/auth/account", headers={"Authorization": "Bearer t"})
+    assert r.json() == {"deleted": True}
+    assert order == [("data", "u1"), ("login", "u1")]

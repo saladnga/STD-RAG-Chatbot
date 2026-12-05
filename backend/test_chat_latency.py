@@ -76,20 +76,20 @@ async def benchmark(ws_url: str, token: str, n: int):
     first_chunk_times, total_times, failures = [], [], 0
     messages = [SAMPLE_MESSAGES[i % len(SAMPLE_MESSAGES)] for i in range(n)]
 
-    uri = f"{ws_url}/ws/chat?token={token}"
-    async with websockets.connect(uri) as ws:
-        await ws.recv()  # "__SESSION__:..." announcement - not a reply, discard
+    async with websockets.connect(f"{ws_url}/ws/chat") as ws:
+        await ws.send(json.dumps({"type": "auth", "token": token}))
+        await ws.recv()  # the session frame - not a reply, discard
 
         for i, message in enumerate(messages):
             start = time.perf_counter()
-            await ws.send(message)
+            await ws.send(json.dumps({"type": "message", "text": message}))
             first_chunk_ms = None
             try:
                 while True:
-                    chunk = await asyncio.wait_for(ws.recv(), timeout=30)
+                    frame = json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
                     if first_chunk_ms is None:
                         first_chunk_ms = (time.perf_counter() - start) * 1000
-                    if chunk == "__DONE__":  # completion signal, matches frontend's own check
+                    if frame["type"] in ("done", "notice"):  # the reply is complete
                         total_times.append((time.perf_counter() - start) * 1000)
                         first_chunk_times.append(first_chunk_ms)
                         break

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../lib/api";
 import ProfileField from "../components/ProfileField";
 import OpenAIKeySection from "../components/OpenAIKeySection";
+import YourDataSection from "../components/YourDataSection";
 import { getUser, saveUser } from "../lib/storage";
 import { useNotify } from "../lib/notify";
 
@@ -277,6 +278,9 @@ export default function Profile() {
               </button>
             )}
           </div>
+
+          {/* After the save bar: it saves the fields above, not this */}
+          <YourDataSection />
         </div>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { MedicineBoxOutlined, SendOutlined } from "@ant-design/icons";
+import { BorderOutlined, MedicineBoxOutlined, SendOutlined } from "@ant-design/icons";
 import PulseTrace from "./PulseTrace";
 import { useChatSocket } from "../hooks/useChatSocket";
 
@@ -20,7 +20,7 @@ function ChatWindow({
   onSessionCreated,
   onResponseComplete,
 }: ChatWindowProps) {
-  const { messages, isConnected, isTyping, isLoadingHistory, sendText } =
+  const { messages, isConnected, isTyping, isReplying, isLoadingHistory, sendText, stop } =
     useChatSocket({ sessionId, onSessionCreated, onResponseComplete });
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -30,6 +30,7 @@ function ChatWindow({
   }, [messages]);
 
   const submit = (text: string) => {
+    if (isReplying) return; // Enter while a reply streams would only get "busy"
     sendText(text);
     setInput("");
   };
@@ -84,7 +85,7 @@ function ChatWindow({
                   <button
                     key={s}
                     onClick={() => submit(s)}
-                    disabled={!isConnected}
+                    disabled={!isConnected || isReplying}
                     className="text-base px-4 py-2 border border-troy-line text-troy-ink/80 hover:border-troy-red hover:text-troy-red transition-colors disabled:opacity-40 disabled:cursor-not-allowed font-mono"
                   >
                     {s}
@@ -171,13 +172,24 @@ function ChatWindow({
               rows={1}
               disabled={!isConnected}
             />
-            <button
-              onClick={() => submit(input)}
-              disabled={!input.trim() || !isConnected}
-              className="w-11 h-11 rounded-full bg-troy-red text-white flex items-center justify-center hover:bg-troy-dark disabled:bg-troy-line disabled:text-troy-ink/30 transition-colors flex-shrink-0"
-            >
-              <SendOutlined />
-            </button>
+            {isReplying ? (
+              <button
+                onClick={stop}
+                aria-label="Stop the reply"
+                className="w-11 h-11 rounded-full bg-troy-ink text-white flex items-center justify-center hover:bg-troy-dark transition-colors flex-shrink-0"
+              >
+                <BorderOutlined />
+              </button>
+            ) : (
+              <button
+                onClick={() => submit(input)}
+                aria-label="Send"
+                disabled={!input.trim() || !isConnected}
+                className="w-11 h-11 rounded-full bg-troy-red text-white flex items-center justify-center hover:bg-troy-dark disabled:bg-troy-line disabled:text-troy-ink/30 transition-colors flex-shrink-0"
+              >
+                <SendOutlined />
+              </button>
+            )}
           </div>
           <p className="font-mono text-sm text-white text-center mt-3">
             General guidance only — always confirm with a healthcare

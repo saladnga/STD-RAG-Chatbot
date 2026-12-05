@@ -37,7 +37,12 @@ def _verify_user_token(token: str) -> Optional[Dict]:
     # Anyone can sign up with any address, so an unverified email must not count -
     # otherwise a stranger could register an ADMIN_EMAILS address and pass the admin check.
     verified = bool(claims.get("email_verified"))
-    return {"id": claims["uid"], "email": claims.get("email") if verified else None, "email_verified": verified}
+    return {
+        "id": claims["uid"],
+        "email": claims.get("email") if verified else None,
+        "email_verified": verified,
+        "auth_time": claims.get("auth_time", 0),  # when the password was last entered (Unix seconds)
+    }
 
 
 async def verify_user_token(token: str) -> Optional[Dict]:
@@ -60,6 +65,11 @@ def enforce(limit: str, endpoint: str, user_id: str) -> None:
     """Per-user limit for logged-in endpoints. Raises 429 when exceeded."""
     if not limiter.limiter.hit(limits.parse(limit), endpoint, user_id):
         raise HTTPException(status_code=429, detail="Too many requests. Please wait a moment.")
+
+
+DAILY_LIMIT_NOTICE = (
+    f"You've reached today's limit of {settings.daily_message_limit} messages. It resets at midnight UTC."
+)
 
 
 # --- Admin check ---

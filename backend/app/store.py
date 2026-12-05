@@ -6,6 +6,7 @@ query can never reach another user's chats:
     users/{uid}                                  profile
     users/{uid}/sessions/{session_id}            one chat
     users/{uid}/sessions/{session_id}/messages/  its messages
+    users/{uid}/usage/{YYYY-MM-DD}               messages used that UTC day
 """
 
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ import firebase_admin
 from firebase_admin import firestore_async
 from google.api_core.exceptions import NotFound
 from google.cloud.firestore_v1 import Query
+from google.cloud.firestore_v1.async_transaction import async_transactional
 
 from config import settings
 
@@ -40,6 +42,25 @@ def _session(user_id: str, session_id: str):
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# --- Daily budget ---
+
+async def use_daily_message(user_id: str, limit: int) -> bool:
+    """Count one message against today's budget. False (and nothing counted) once the limit is reached."""
+    ref = _user(user_id).collection("usage").document(_now().strftime("%Y-%m-%d"))
+
+    # A transaction, so two tabs sending at the same moment can't both slip past the limit.
+    @async_transactional
+    async def take(transaction) -> bool:
+        snap = await ref.get(transaction=transaction)
+        count = (snap.to_dict() or {}).get("count", 0)
+        if count >= limit:
+            return False
+        transaction.set(ref, {"count": count + 1})
+        return True
+
+    return await take(_fs().transaction())
 
 
 # --- Profiles ---
@@ -107,6 +128,26 @@ async def update_session_title(user_id: str, session_id: str, title: str) -> boo
         return True
     except NotFound:
         return False
+
+
+# --- The user's own data ---
+
+async def export_user(user_id: str) -> Dict:
+    """The raw profile (with openai_api_key - callers must strip it) and every chat with its messages."""
+    sessions = []
+    async for doc in _user(user_id).collection("sessions").order_by("created_at").stream():
+        messages = doc.reference.collection("messages").order_by("created_at")
+        sessions.append({
+            "id": doc.id,
+            **(doc.to_dict() or {}),
+            "messages": [m.to_dict() async for m in messages.stream()],
+        })
+    return {"profile": await get_profile(user_id), "sessions": sessions}
+
+
+async def delete_user_data(user_id: str) -> None:
+    """Deletes users/{uid} and everything under it: profile, chats, messages, usage counts."""
+    await _fs().recursive_delete(_user(user_id))
 
 
 async def delete_session(user_id: str, session_id: str) -> bool:

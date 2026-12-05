@@ -20,6 +20,7 @@ import os
 import re
 import glob
 import asyncio
+import json
 import argparse
 import websockets
 
@@ -65,13 +66,16 @@ FOLLOW_UP = "That's all my symptoms. Please go ahead and analyze them now."
 
 
 async def _recv_reply(ws) -> str:
-    """Accumulate chunks until the completion sentinel, return the full reply."""
+    """Accumulate delta frames until the reply ends, return the full reply."""
     reply = ""
     while True:
-        chunk = await asyncio.wait_for(ws.recv(), timeout=45)
-        if chunk == "__DONE__":
+        frame = json.loads(await asyncio.wait_for(ws.recv(), timeout=45))
+        if frame["type"] == "delta":
+            reply += frame["text"]
+        elif frame["type"] == "notice":
+            return frame["text"]
+        elif frame["type"] == "done":
             return reply
-        reply += chunk
 
 
 async def ask_about_condition(ws_url: str, token: str, message: str) -> str:
@@ -86,15 +90,15 @@ async def ask_about_condition(ws_url: str, token: str, message: str) -> str:
     "go ahead and analyze" turn - a completely normal thing a real user
     says - reliably pushes it there.
     """
-    uri = f"{ws_url}/ws/chat?token={token}"
-    async with websockets.connect(uri) as ws:
-        announcement = await ws.recv()
-        if not announcement.startswith("__SESSION__:"):
-            # Session setup failed server-side (chat.py's except block sends the real reason as plain text before closing) - surface it instead of silently discarding it and reporting a generic connection error later.
+    async with websockets.connect(f"{ws_url}/ws/chat") as ws:
+        await ws.send(json.dumps({"type": "auth", "token": token}))
+        announcement = json.loads(await ws.recv())
+        if announcement["type"] != "session":
+            # Session setup failed server-side (a notice frame with the reason, then close) - surface it instead of a generic connection error later.
             raise RuntimeError(f"session setup failed: {announcement}")
-        await ws.send(message)
+        await ws.send(json.dumps({"type": "message", "text": message}))
         await _recv_reply(ws)  # first turn - usually clarifying questions, discard
-        await ws.send(FOLLOW_UP)
+        await ws.send(json.dumps({"type": "message", "text": FOLLOW_UP}))
         return await _recv_reply(ws)
 
 
