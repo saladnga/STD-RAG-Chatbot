@@ -141,6 +141,8 @@ export function useChatSocket({
           window.location.href = "/login";
           return;
         }
+        // Email not verified: ChatLayout shows the verify panel; retrying can't help.
+        if (event.code === 4003) return;
         if (!cancelled) {
           // Exponential backoff, capped at 30s: 1s, 2s, 4s, 8s, 16s, 30s, 30s...
           // Resets to 1s once a connection actually succeeds (see onopen).

@@ -13,7 +13,9 @@ def client(monkeypatch):
     """A chat socket with every database and network call replaced by a fake."""
 
     async def fake_verify(token):
-        return {"id": "user-1", "email": "user@example.com"} if token == "good" else None
+        if token == "unverified":
+            return {"id": "user-2", "email": None, "email_verified": False}
+        return {"id": "user-1", "email": "user@example.com", "email_verified": True} if token == "good" else None
 
     async def fake_settings(user_id):
         return None, None  # no personal OpenAI key
@@ -47,6 +49,13 @@ def test_bad_token_closes_with_4001(client):
         with client.websocket_connect("/ws/chat?token=bad") as ws:
             ws.receive_text()
     assert closed.value.code == 4001
+
+
+def test_unverified_email_closes_with_4003(client):
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with client.websocket_connect("/ws/chat?token=unverified") as ws:
+            ws.receive_text()
+    assert closed.value.code == 4003
 
 
 def test_too_long_message_is_a_complete_reply(client):

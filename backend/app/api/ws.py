@@ -346,6 +346,11 @@ async def health_chat(
         await websocket.accept()
         await websocket.close(code=4001, reason="Unauthorized")
         return
+    if not user["email_verified"]:
+        # Every chat message spends OpenAI money, so it needs a real inbox behind the account.
+        await websocket.accept()
+        await websocket.close(code=4003, reason="Email not verified")
+        return
 
     user_id = user["id"]
 
