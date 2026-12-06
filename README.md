@@ -4,9 +4,9 @@ A private, real-time chat where Troy University students can ask sexual health q
 
 **Stack:** React 19 + TypeScript (Vite, Ant Design, Tailwind) · FastAPI (Python 3.12) · Firebase Auth · Firestore (data + vector search) · OpenAI `gpt-4o-mini` · XGBoost · Docker · Cloud Run · Cloud Build · Vercel · GitHub Actions
 
-| Home | Chat |
-| --- | --- |
-| ![Home page](docs/screenshots/homepage.png) | ![Chat with markdown answer and source chips](docs/screenshots/chatpage.png) |
+![Home page](docs/screenshots/homepage.png)
+
+![Chat with markdown answer and source chips](docs/screenshots/chatpage.png)
 
 ## Why this project
 
