@@ -36,3 +36,11 @@ def test_pdf_serves_only_the_source_documents():
     assert client.get("/rag/pdf/STI 101 An Overview of  Sexually Transmitted Infections.pdf").status_code == 200
     for bad in ["..%2Fconfig.py", "../../main.py", "nope.pdf"]:
         assert client.get(f"/rag/pdf/{bad}").status_code == 404
+
+
+def test_own_key_dropdown_lists_only_chat_models():
+    from api.profile import chat_models
+
+    ids = ["gpt-4o-mini", "gpt-5.5", "o3", "text-embedding-3-small", "gpt-4o-mini-tts",
+           "gpt-realtime", "whisper-1", "dall-e-3", "gpt-image-1", "omni-moderation-latest", "babbage-002"]
+    assert chat_models(ids) == ["o3", "gpt-5.5", "gpt-4o-mini"]

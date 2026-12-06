@@ -25,7 +25,7 @@ from store import (
     use_daily_message,
     delete_last_exchange,
 )
-from api.profile import DEFAULT_CUSTOM_MODEL, ALLOWED_CUSTOM_MODELS
+from api.profile import DEFAULT_CUSTOM_MODEL
 from triage.model import load_feature_spec
 from chat.safety import urgent_notice, urgent_system_message
 from triage.extract import ASSESS_RISK_TOOL, NO_SYMPTOMS_REPLY, has_symptoms, report_from_arguments
@@ -138,7 +138,8 @@ async def _process_user_message(
         res = await chat_client.chat.completions.create(
             model=chat_model,
             messages=enhanced_messages,
-            temperature=0.7,
+            # Newer (reasoning) models reject any temperature but their default.
+            temperature=0.7 if chat_model == DEFAULT_MODEL else omit,
             stream=True,
             # An emergency gets the get-care-now reply, never a risk assessment.
             tools=omit if preface else [ASSESS_RISK_TOOL],
@@ -241,7 +242,8 @@ async def _process_user_message(
         final_res = await chat_client.chat.completions.create(
             model=chat_model,
             messages=_for_model(messages["messages"]),
-            temperature=0.7,
+            # Newer (reasoning) models reject any temperature but their default.
+            temperature=0.7 if chat_model == DEFAULT_MODEL else omit,
             stream=True,
         )
 
@@ -351,12 +353,8 @@ async def health_chat(websocket: WebSocket, session_id: str = Query(None)):
     user_openai_key, user_openai_model = await get_user_openai_settings(user_id)
     if user_openai_key:
         chat_client = async_client(user_openai_key)
-        # Guards against a stale/invalid stored value (e.g. the allowed list changed after this was saved) rather than trusting the DB blindly.
-        chat_model = (
-            user_openai_model
-            if user_openai_model in ALLOWED_CUSTOM_MODELS
-            else DEFAULT_CUSTOM_MODEL
-        )
+        # Checked against the key's own model list when it was saved (api/profile.py).
+        chat_model = user_openai_model or DEFAULT_CUSTOM_MODEL
     else:
         chat_client = openai_client
         chat_model = DEFAULT_MODEL

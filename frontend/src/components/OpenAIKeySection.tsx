@@ -1,14 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Select } from "antd";
-import { setOpenaiKey, clearOpenaiKey } from "../lib/api";
+import { setOpenaiKey, clearOpenaiKey, listOpenaiModels } from "../lib/api";
 import { useNotify } from "../lib/notify";
-
-// Kept in sync with ALLOWED_CUSTOM_MODELS in backend/app/api/profile.py.
-const MODEL_OPTIONS = [
-  { value: "gpt-4o", label: "GPT-4o (recommended)" },
-  { value: "gpt-4o-mini", label: "GPT-4o mini (fastest, cheapest)" },
-  { value: "gpt-4-turbo", label: "GPT-4 Turbo" },
-];
 
 // Saves immediately on its own action instead of riding the generic "Save changes" bar - the key is write-only, never echoed back (auth.py's _strip_openai_key).
 export default function OpenAIKeySection({
@@ -22,8 +15,13 @@ export default function OpenAIKeySection({
 }) {
   const notify = useNotify();
   const [input, setInput] = useState("");
-  const [selectedModel, setSelectedModel] = useState(currentModel || "gpt-4o");
+  const [selectedModel, setSelectedModel] = useState(currentModel);
+  const [models, setModels] = useState<string[]>([]); // what the saved key can use, from OpenAI
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (hasCustomKey) listOpenaiModels().then(setModels);
+  }, [hasCustomKey]);
 
   // A new key always counts as a change; with a key already on file, just switching the model (without retyping the key) is also a valid save.
   const canSave =
@@ -35,10 +33,12 @@ export default function OpenAIKeySection({
     try {
       const { ok, data } = await setOpenaiKey(
         input.trim() || undefined,
-        selectedModel,
+        selectedModel ?? undefined,
       );
       if (ok) {
         setInput("");
+        setModels(data.models);
+        setSelectedModel(data.openai_model);
         onChange(true, data.openai_model);
         notify.success("Saved - chat now uses this model.");
       } else {
@@ -59,7 +59,8 @@ export default function OpenAIKeySection({
       onOk: async () => {
         const { ok, data } = await clearOpenaiKey();
         if (ok) {
-          setSelectedModel("gpt-4o");
+          setSelectedModel(null);
+          setModels([]);
           onChange(false, null);
           notify.success("API key removed");
         } else {
@@ -82,10 +83,10 @@ export default function OpenAIKeySection({
 
       <div className="space-y-4">
         <div>
-          <label className="block text-base font-medium text-troy-ink mb-2">
+          <label className="field-label">
             OpenAI API Key
             {hasCustomKey && (
-              <span className="text-xs text-troy-ink/60 ml-1">
+              <span className="normal-case tracking-normal ml-1">
                 (leave blank to keep your current key)
               </span>
             )}
@@ -95,28 +96,32 @@ export default function OpenAIKeySection({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="sk-..."
-            className="w-full border-2 rounded-xl px-4 py-3 text-lg transition-all duration-200 border-troy-line focus:border-troy-red focus:ring-2 focus:ring-troy-red/20"
+            className="field"
           />
         </div>
 
-        <div>
-          <label className="block text-base font-medium text-troy-ink mb-2">
-            Model
-          </label>
-          <Select
-            size="large"
-            className="w-full"
-            value={selectedModel}
-            options={MODEL_OPTIONS}
-            onChange={setSelectedModel}
-          />
-        </div>
+        {hasCustomKey && (
+          <div>
+            <label className="field-label">
+              Model ({models.length} your key can use)
+            </label>
+            <Select
+              size="large"
+              showSearch
+              className="w-full"
+              value={selectedModel}
+              loading={models.length === 0}
+              options={models.map((m) => ({ value: m, label: m }))}
+              onChange={setSelectedModel}
+            />
+          </div>
+        )}
 
         <div className="pt-2 flex items-center justify-center gap-3">
           <button
             onClick={save}
             disabled={!canSave || saving}
-            className="px-6 py-3 text-lg bg-troy-red text-white rounded-sm font-medium hover:bg-troy-dark transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
+            className="btn-primary"
           >
             {saving ? "Saving..." : "Apply Model Settings"}
           </button>

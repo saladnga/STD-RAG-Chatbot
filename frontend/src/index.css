@@ -1,5 +1,12 @@
 @tailwind base;
 @tailwind components;
+
+@layer components {
+  .field-label { @apply block font-mono text-[11px] uppercase tracking-[0.1em] text-troy-ink/60 mb-2; }
+  .field { @apply w-full bg-white border border-troy-line px-4 py-3 text-base text-troy-ink placeholder:text-troy-ink/40 transition-colors focus:outline-none focus:border-troy-red disabled:bg-troy-clinic disabled:cursor-not-allowed; }
+  .btn-primary { @apply px-5 py-3 text-sm font-medium uppercase tracking-[0.1em] bg-troy-red text-white transition-colors hover:bg-troy-dark hover:text-white disabled:opacity-40 disabled:cursor-not-allowed; }
+  .btn-secondary { @apply px-5 py-3 text-sm font-medium uppercase tracking-[0.1em] border border-troy-line text-troy-ink transition-colors hover:border-troy-red hover:text-troy-ink disabled:opacity-40; }
+}
 @tailwind utilities;
 
 * {

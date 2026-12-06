@@ -22,7 +22,7 @@ export default function FormField({
 
   return (
     <div className="mb-4">
-      <label className="block text-base font-semibold text-troy-ink mb-2">
+      <label className="field-label">
         {label}
       </label>
       <div className="relative">
@@ -31,7 +31,7 @@ export default function FormField({
           value={value}
           onChange={onChange}
           required={required}
-          className={`w-full border border-troy-line rounded-lg py-3 px-4 text-lg focus:outline-none focus:ring-2 focus:ring-troy-red ${
+          className={`field ${
             isPassword ? "pr-12" : ""
           }`}
         />

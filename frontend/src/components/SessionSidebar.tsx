@@ -15,17 +15,19 @@ const LONG_PRESS_MS = 500;
 export function SessionSidebar({
   onSelectSession,
   onNewSession,
+  onCurrentSessionDeleted,
   onClose,
   refreshTrigger,
 }: {
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
+  onCurrentSessionDeleted: () => void;
   onClose?: () => void;
   refreshTrigger?: number;
 }) {
   const notify = useNotify();
   const { sessions, isLoading, deletingId, renameSession, deleteSession } =
-    useSessions(refreshTrigger, onNewSession);
+    useSessions(refreshTrigger, onCurrentSessionDeleted);
   const [editingSession, setEditingSession] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState("");
   // Which session's edit/delete buttons a long-press pinned open - hover does this on desktop, but touchscreens have no hover.
@@ -88,7 +90,7 @@ export function SessionSidebar({
       <div className="p-4 pb-0">
         <button
           onClick={onNewSession}
-          className="w-full bg-troy-red text-white rounded-sm py-3 px-4 text-sm font-medium uppercase tracking-[0.1em] transition-colors hover:bg-troy-dark flex items-center justify-center gap-2"
+          className="w-full bg-troy-red text-white py-3 px-4 text-sm font-medium uppercase tracking-[0.1em] transition-colors hover:bg-troy-dark flex items-center justify-center gap-2"
         >
           <PlusOutlined />
           NEW CHAT
@@ -99,7 +101,7 @@ export function SessionSidebar({
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search chats"
           aria-label="Search chats"
-          className="mt-3 w-full rounded-sm border border-troy-line bg-troy-clinic px-3 py-2 text-sm text-troy-ink placeholder:text-troy-ink/40 focus:border-troy-red focus:outline-none"
+          className="mt-3 w-full border border-troy-line bg-troy-clinic px-3 py-2 text-sm text-troy-ink placeholder:text-troy-ink/40 focus:border-troy-red focus:outline-none"
         />
       </div>
 
@@ -142,11 +144,11 @@ export function SessionSidebar({
                   onTouchMove={cancelLongPress}
                 >
                   {editingSession === session.id ? (
-                    <div className="p-3 bg-troy-surface border border-troy-red rounded-lg">
+                    <div className="p-3 bg-troy-surface border border-troy-red">
                       <input
                         value={newTitle}
                         onChange={(e) => setNewTitle(e.target.value)}
-                        className="w-full p-2 text-sm border border-troy-line rounded-md focus:outline-none focus:ring-2 focus:ring-troy-red focus:border-transparent"
+                        className="field p-2 text-sm"
                         onBlur={commitRename}
                         onKeyPress={(e) => {
                           if (e.key === "Enter") commitRename();
@@ -158,7 +160,7 @@ export function SessionSidebar({
                     <div className="flex items-center">
                       <button
                         onClick={() => handleSelect(session.id)}
-                        className={`flex-1 text-left p-3 rounded-sm transition-colors group ${actionsVisible ? "bg-troy-line" : "hover:bg-troy-line/60"}`}
+                        className={`flex-1 text-left p-3 transition-colors group ${actionsVisible ? "bg-troy-line" : "hover:bg-troy-line/60"}`}
                       >
                         <div className="flex items-start justify-between">
                           <div className="flex-1 min-w-0">

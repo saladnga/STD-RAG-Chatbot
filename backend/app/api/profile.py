@@ -102,10 +102,24 @@ async def delete_account(authorization: str = Header(...)):
     return {"deleted": True}
 
 
-# Kept small and explicit, not any string - this becomes a real API call.
-# chat.py imports this same list for its fallback.
-ALLOWED_CUSTOM_MODELS = ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"]
-DEFAULT_CUSTOM_MODEL = "gpt-4o"
+# The model list comes live from OpenAI for each key, so it never goes stale as models are released or retired.
+DEFAULT_CUSTOM_MODEL = "gpt-4o-mini"  # the first pick when a key is saved, if that key can use it
+# ponytail: name-based filter - OpenAI's model list has no "can chat" flag. A new kind of non-chat
+# model may slip through until its name is added here; choosing it just gets the "Sorry" reply.
+NOT_CHAT = ("embedding", "audio", "realtime", "tts", "transcribe", "whisper", "image", "dall-e",
+            "moderation", "search", "instruct", "codex", "computer-use", "sora", "deep-research")
+
+
+def chat_models(model_ids: list[str]) -> list[str]:
+    """The ids that are chat models, newest-looking first."""
+    chat = {m for m in model_ids if m.startswith(("gpt-", "o1", "o3", "o4")) and not any(w in m for w in NOT_CHAT)}
+    return sorted(chat, reverse=True)
+
+
+async def _models_for_key(key: str) -> list[str]:
+    """Chat models this key can use. Also proves the key works: OpenAI rejects a bad one here."""
+    page = await async_client(key, timeout=10.0, max_retries=0).models.list()
+    return chat_models([m.id for m in page.data])
 
 
 class OpenAIKeyRequest(BaseModel):
@@ -131,30 +145,49 @@ async def set_openai_key(body: OpenAIKeyRequest, authorization: str = Header(...
     submitted_key = (body.api_key or "").strip() or None
 
     if submitted_key:
-        model = body.model if body.model in ALLOWED_CUSTOM_MODELS else DEFAULT_CUSTOM_MODEL
         # Validate before storing - a bad/revoked key should fail loudly
         # here, not confusingly mid-conversation later.
         try:
-            await async_client(submitted_key, timeout=10.0, max_retries=0).models.list()
+            models = await _models_for_key(submitted_key)
         except AuthenticationError:
             raise HTTPException(status_code=400, detail="That API key was rejected by OpenAI - double check it.")
         except Exception as e:
             logger.warning(f"OpenAI key validation error: {e}")
             raise HTTPException(status_code=400, detail="Could not verify that API key right now. Please try again.")
+        if not models:
+            raise HTTPException(status_code=400, detail="That key can't use any chat models.")
 
+        model = next((m for m in (body.model, DEFAULT_CUSTOM_MODEL) if m in models), models[0])
         await save_profile(user["id"], {"openai_api_key": submitted_key, "openai_model": model})
-        return {"has_custom_openai_key": True, "openai_model": model}
+        return {"has_custom_openai_key": True, "openai_model": model, "models": models}
 
     # No new key submitted - a model-only change, but only meaningful if a
     # key is already on file to pair it with.
     existing_key, _ = await get_user_openai_settings(user["id"])
     if not existing_key:
         raise HTTPException(status_code=400, detail="No API key on file yet - add one first.")
-    if body.model not in ALLOWED_CUSTOM_MODELS:
-        raise HTTPException(status_code=400, detail="Unrecognized model choice.")
+    models = await _models_for_key(existing_key)
+    if body.model not in models:
+        raise HTTPException(status_code=400, detail="Your key can't use that model.")
 
     await save_profile(user["id"], {"openai_api_key": existing_key, "openai_model": body.model})
-    return {"has_custom_openai_key": True, "openai_model": body.model}
+    return {"has_custom_openai_key": True, "openai_model": body.model, "models": models}
+
+
+@router.get("/openai-models")
+async def list_openai_models(authorization: str = Header(...)):
+    """The chat models the user's own key can use, for the Profile dropdown."""
+    user = await verify_user_token(authorization.replace("Bearer ", ""))
+    if not user:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    key, _ = await get_user_openai_settings(user["id"])
+    if not key:
+        raise HTTPException(status_code=400, detail="No API key on file yet - add one first.")
+    try:
+        return {"models": await _models_for_key(key)}
+    except Exception as e:
+        logger.warning(f"Listing OpenAI models failed: {e}")
+        raise HTTPException(status_code=502, detail="Could not reach OpenAI right now. Please try again.")
 
 
 @router.delete("/openai-key")

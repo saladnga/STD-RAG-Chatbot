@@ -10,13 +10,13 @@ const HIDDEN_NAV_PATHS = ["/", "/login", "/signup"];
 const navLinkClass =
   "text-troy-ink/70 hover:text-troy-red text-sm font-medium uppercase tracking-[0.1em] transition-colors";
 const ctaLinkClass =
-  "bg-troy-red text-white hover:bg-troy-dark hover:text-white transition-colors text-sm font-medium uppercase tracking-[0.1em] px-4 py-2 rounded-sm";
+  "bg-troy-red text-white hover:bg-troy-dark hover:text-white transition-colors text-sm font-medium uppercase tracking-[0.1em] px-4 py-2";
 
 // Mobile: full-width rows, own sizing/coloring - the desktop pill classes above read as tiny cramped chips at this size.
 const mobileLinkClass =
-  "block w-full text-center py-4 text-lg uppercase tracking-[0.1em] text-troy-ink hover:bg-troy-surface hover:text-troy-ink rounded-sm transition-colors";
+  "block w-full text-center py-4 text-lg uppercase tracking-[0.1em] text-troy-ink hover:bg-troy-surface hover:text-troy-ink transition-colors";
 const mobileCtaLinkClass =
-  "block w-full text-center py-4 text-lg uppercase tracking-[0.1em] bg-troy-red text-white hover:bg-troy-dark hover:text-white rounded-sm transition-colors";
+  "block w-full text-center py-4 text-lg uppercase tracking-[0.1em] bg-troy-red text-white hover:bg-troy-dark hover:text-white transition-colors";
 
 export default function Header() {
   const navigate = useNavigate();
