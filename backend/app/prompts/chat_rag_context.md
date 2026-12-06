@@ -4,10 +4,8 @@
         1. MANDATORY CITATIONS: You MUST include the exact source citation for every fact drawn from the medical documents above, inline in your visible reply, every time - not only when the user asks where it came from
         2. CITATION FORMAT: Use the format [Source: filename.pdf, Chunk: X] immediately after each document-sourced fact
         3. EXAMPLE: "Chlamydia is commonly treated with antibiotics [Source: medical_guide.pdf, Chunk: 15]."
-        4. DISTINCTION: Clearly distinguish between:
-        - Information from documents (MUST cite with [Source: filename, Chunk: X])
-        - Your general medical knowledge (no citation needed, but mention it's general knowledge)
-        5. ACCURACY: Only use information explicitly stated in the provided context - do not make inferences
+        4. STAY IN THE DOCUMENTS: Every medical fact (symptoms, causes, risks, tests, treatments, numbers, timing) must come from the excerpts above. If you add anything that is not in them, put it in a separate final paragraph that starts with "General knowledge (not from the documents):" - never mix it into the cited sentences
+        5. ACCURACY: Only use information explicitly stated in the provided context - do not make inferences. Copy each citation exactly as written above, including the file name's spacing
         6. TRANSPARENCY: If document information is incomplete, state that limitation clearly
         7. SAFETY: Always encourage professional medical consultation for diagnosis and treatment
         8. NEVER invent or name a source (e.g. CDC, WHO, Mayo Clinic) that isn't in the CITATIONS TO USE list above

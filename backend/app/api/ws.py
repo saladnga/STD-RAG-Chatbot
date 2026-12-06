@@ -28,6 +28,7 @@ from api.profile import DEFAULT_CUSTOM_MODEL, ALLOWED_CUSTOM_MODELS
 from triage.model import load_feature_spec
 from chat.safety import urgent_notice, urgent_system_message
 from chat.analysis import (
+    sources_list,
     build_system_prompt,
     build_rag_system_message,
     get_rag_context_for_chat,
@@ -176,19 +177,8 @@ async def _process_user_message(
             # build_system_prompt's rule #7 for the prompt-side half
             # of this defense). This block is always accurate even
             # if the model's own inline citation wasn't.
-            if rag_sources_for_chat:
-                # Multiple retrieved chunks often share one source
-                # PDF - list each filename once, not once per chunk.
-                filenames = []
-                for source in rag_sources_for_chat:
-                    filename = source.get(
-                        "source", source.get("filename", "Medical Literature")
-                    )
-                    if filename not in filenames:
-                        filenames.append(filename)
-                sources_text = "\n\n**Sources:**\n" + "\n".join(
-                    f"{i}. {name}" for i, name in enumerate(filenames[:3], 1)
-                )
+            sources_text = sources_list(rag_sources_for_chat)
+            if sources_text:
                 await send_delta(sources_text)
                 ai_response += sources_text
 
@@ -289,17 +279,8 @@ async def _process_user_message(
 
         # Add source information if available from RAG - one entry
         # per filename, not per chunk (several chunks often share a source).
-        if rag_sources and len(rag_sources) > 0:
-            filenames = []
-            for source in rag_sources:
-                filename = source.get(
-                    "source", source.get("filename", "Medical Literature")
-                )
-                if filename not in filenames:
-                    filenames.append(filename)
-            sources_text = "\n\n**Sources:**\n" + "\n".join(
-                f"{i}. {name}" for i, name in enumerate(filenames[:3], 1)
-            )
+        sources_text = sources_list(rag_sources)
+        if sources_text:
             await send_delta(sources_text)
             final_response += sources_text
 

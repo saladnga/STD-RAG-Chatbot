@@ -10,7 +10,8 @@ from typing import Optional, Dict, Tuple
 import pandas as pd
 
 from triage.knowledge_base import STD_KNOWLEDGE
-from retrieval.retriever import retrieve_and_answer
+from retrieval.retriever import build_grounded_context, retrieve_relevant_chunks
+from retrieval.templates import format_citation
 from triage.model import process_text_to_feature
 from prompts import load as load_prompt
 
@@ -76,63 +77,45 @@ def build_rag_system_message(rag_context: str) -> str:
     return load_prompt("chat_rag_context").format(rag_context=rag_context)
 
 
+def _document_context(chunks: list) -> str:
+    """The retrieved chunks themselves, each under its citation, for the chat model to answer from."""
+    citations = "; ".join(format_citation(c["source"], c["chunk_index"]) for c in chunks)
+    return (
+        f"\n\nMEDICAL DOCUMENT CONTEXT:\n{build_grounded_context(chunks, include_relevance=False)}"
+        f"\n\nCITATIONS TO USE: {citations}"
+        "\n\nIMPORTANT: This information comes from medical documents and MUST be cited when used!"
+    )
+
+
+def sources_list(chunks: list) -> str:
+    """The backend-built "Sources" footer: one line per file, with the pages used, top 3 files."""
+    pages: Dict[str, list] = {}
+    for c in chunks:
+        found = pages.setdefault(c.get("source", "Medical Literature"), [])
+        if c.get("page") and c["page"] not in found:
+            found.append(c["page"])
+    lines = [
+        f"{i}. {name}" + (f", p. {', '.join(map(str, sorted(p)))}" if p else "")
+        for i, (name, p) in enumerate(list(pages.items())[:3], 1)
+    ]
+    return "\n\n**Sources:**\n" + "\n".join(lines) if lines else ""
+
+
 async def get_rag_context_for_chat(message_content: str) -> Tuple[str, list]:
     """
-    Retrieve RAG context for a regular chat message, formatted for prompt
-    injection. Returns (context_text, rag_sources) - the raw sources list is
-    for the caller to build a deterministic citation display from (real
-    filenames, not the model's own self-reported citation), since the model
-    can't be fully trusted not to invent one in its free-text reply.
+    Retrieve the chunks relevant to a chat message, formatted for prompt injection.
+    Returns (context_text, chunks) - the chunks are for the caller to build a deterministic
+    source list from (real filenames, not the model's self-reported citation).
+    The chunks go straight into the chat prompt: no separate model call summarises them first.
     """
-    logger.debug(f"\nREGULAR CHAT MESSAGE")
-    logger.debug(f"User input: '{message_content[:100]}...'")
-
     try:
-        logger.debug(f"Attempting RAG retrieval for chat context...")
-        rag_answer, rag_sources, rag_confidence, rag_citations = (
-            await asyncio.to_thread(
-                retrieve_and_answer,
-                question=message_content,
-                max_results=3,
-                temperature=0.1,
-            )
-        )
-
-        if rag_answer and rag_confidence and rag_confidence > 0.3:
-            logger.debug(f"RAG CONTEXT FOUND")
-            logger.debug(f"Sources: {len(rag_sources) if rag_sources else 0}")
-            logger.debug(f"Confidence: {rag_confidence}")
-
-            # Format citations more prominently
-            citation_text = ""
-            if rag_citations:
-                citations_list = []
-                for citation in rag_citations:
-                    if isinstance(citation, dict):
-                        filename = citation.get(
-                            "source", citation.get("filename", "Unknown")
-                        )
-                        chunk = citation.get(
-                            "chunk_index", citation.get("chunk", "N/A")
-                        )
-                        citations_list.append(f"[Source: {filename}, Chunk: {chunk}]")
-                    else:
-                        citations_list.append(str(citation))
-                citation_text = f"\n\nCITATIONS TO USE: {'; '.join(citations_list)}"
-
-            context = f"\n\nMEDICAL DOCUMENT CONTEXT:\n{rag_answer}{citation_text}\n\nIMPORTANT: This information comes from medical documents and MUST be cited when used!"
-            return context, (rag_sources or [])
-
-        logger.debug(f"NO RAG CONTEXT - Using general medical knowledge")
-        logger.debug(
-            f"Reason: answer={bool(rag_answer)}, confidence={rag_confidence}"
-        )
-
-        return "", []
-
+        chunks = await asyncio.to_thread(retrieve_relevant_chunks, query=message_content, max_results=3)
     except Exception as e:
         logger.warning(f"RAG retrieval failed: {e}")
         return "", []
+    if not chunks:
+        return "", []  # nothing relevant enough: answer from general knowledge
+    return _document_context(chunks), chunks
 
 
 async def run_ml_prediction(
@@ -167,47 +150,15 @@ async def get_rag_context_for_diagnosis(
     logger.debug(f"Query: '{rag_query}'")
     logger.debug(f"Predicted condition: {prediction_class_name}")
 
-    rag_answer, rag_sources, rag_confidence, rag_citations = await asyncio.to_thread(
-        retrieve_and_answer,
-        question=rag_query,
-        max_results=5,  # Retrieve more documents for comprehensive information
-    )
-
-    logger.debug(f"RAG RESULTS:")
-    logger.debug(f"Answer available: {bool(rag_answer and rag_answer.strip())}")
-    logger.debug(f"Confidence: {rag_confidence}")
-    logger.debug(f"Sources found: {len(rag_sources) if rag_sources else 0}")
-
-    if rag_sources:
-        for i, source in enumerate(rag_sources[:3], 1):
-            filename = source.get("source", source.get("filename", "Unknown"))
-            logger.debug(f"      Source {i}: {filename}")
-
+    rag_sources = await asyncio.to_thread(retrieve_relevant_chunks, query=rag_query, max_results=5)
     primary_info = STD_KNOWLEDGE.get(prediction_class_name, {})
 
-    # Check rag_sources, not just rag_answer's truthiness - retrieve_and_answer always returns non-empty text (a "no answer" template) even when zero chunks matched, so checking the answer's text alone can never detect a genuine "nothing found" case. rag_sources is empty precisely when that happens.
     if rag_sources:
-        logger.debug(
-            f"USING RAG CONTEXT - Retrieved information from medical documents"
-        )
-        medical_info = f"RAG-Retrieved Information:\n{rag_answer}"
+        medical_info = f"RAG-Retrieved Information:{_document_context(rag_sources)}"
         context_source = "RAG Documents"
-
-        if rag_citations:
-            citation_strings = []
-            for citation in rag_citations:
-                source = citation.get("source", "Unknown")
-                chunk_index = citation.get("chunk_index", 0)
-                citation_strings.append(f"{source} (chunk {chunk_index})")
-
-            medical_info += f"\n\nSource Citations: {', '.join(citation_strings)}"
     else:
-        logger.debug(f"FALLBACK TO KNOWLEDGE BASE - No suitable RAG content found")
-        logger.debug(
-            f"Reason: Empty answer={not rag_answer}, Low confidence={rag_confidence}"
-        )
+        # No document chunk is relevant enough: use the built-in facts, and the prompt says so.
         context_source = "Built-in Knowledge Base"
-
         medical_info = f"""
         - Description: {primary_info.get('description', '')}
         - Common symptoms: {', '.join(primary_info.get('symptoms', [])[:4])}

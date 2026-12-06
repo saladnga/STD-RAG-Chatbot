@@ -1,191 +1,49 @@
 """
 PDF ingestion for RAG.
 Parses PDFs, chunks text, creates embeddings, and stores in vector database.
-Supports both text-based PDFs and scanned/image-based PDFs using OCR.
+Each chunk keeps its page number, so answers can cite the exact page.
 """
 
 import os
 import logging
-from typing import List, Dict
+from typing import List, Dict, Tuple
 
-import pypdf as PyPDF2
+import pypdf
 from google.cloud.firestore_v1.vector import Vector
 
 from config import settings
 from llm import EMBEDDING_MODEL, sync_client
 from retrieval.retriever import chunks_collection, firestore_client
 
-# Set up logging
 logger = logging.getLogger(__name__)
 
-# Initialize OpenAI client
 openai_client = sync_client(settings.openai_api_key, timeout=120.0)
 
-# PDF text extraction libraries
-try:
-    import PyPDF2
-
-    PDF_LIBRARY = "PyPDF2"
-except ImportError:
-    # Fallback to pypdf if PyPDF2 is not available
-    try:
-        import pypdf as PyPDF2
-
-        PDF_LIBRARY = "pypdf"
-    except ImportError:
-        PDF_LIBRARY = None
-        logger.warning("PyPDF2/pypdf not available. PDF text extraction will not work.")
-
-# OCR libraries (optional)
-OCR_AVAILABLE = False
-try:
-    import pytesseract
-    from pdf2image import convert_from_path
-
-    OCR_AVAILABLE = True
-    logger.info("OCR libraries (pytesseract, pdf2image) available")
-except ImportError:
-    logger.warning(
-        "OCR libraries not available. Install with: pip install pytesseract pdf2image"
-    )
-    logger.warning(
-        "Also install Tesseract OCR: https://github.com/tesseract-ocr/tesseract"
-    )
+def safe_name(filename: str) -> str:
+    """The file name as stored on chunks: letters, digits, spaces and . - _ only.
+    Shared by /rag/upload and the local re-ingest, so both store the same names."""
+    return "".join(c for c in filename if c.isalnum() or c in ".-_ ")
 
 
-def extract_text_with_ocr(pdf_path: str, dpi: int = 300) -> str:
-    """
-    Extract text from PDF using OCR (for scanned/image-based PDFs).
-    Args:
-    - pdf_path: Path to PDF file
-    - dpi: DPI for image conversion (higher = better quality, slower)
-    Returns:
-    - Extracted text from all pages
-    """
-    if not OCR_AVAILABLE:
-        raise ImportError(
-            "OCR libraries not available. Install with: "
-            "pip install pytesseract pdf2image and install Tesseract OCR: https://github.com/tesseract-ocr/tesseract"
-        )
-
-    text = ""
-    try:
-        logger.info(f"Converting PDF to images for OCR (DPI: {dpi})...")
-
-        # Convert PDF pages to images
-        images = convert_from_path(pdf_path, dpi=dpi)
-        logger.info(f"Converted {len(images)} pages to images")
-
-        # Extract text from each image using OCR
-        for i, image in enumerate(images):
-            logger.debug(f"Processing page {i+1}/{len(images)} with OCR...")
-            page_text = pytesseract.image_to_string(image, lang="eng")
-            text += f"\n--- Page {i+1} ---\n{page_text}\n"
-
-        logger.info(f"OCR extraction completed. Extracted {len(text)} characters")
-        return text.strip()
-
-    except Exception as e:
-        raise Exception(f"Error extracting text with OCR: {str(e)}")
+def extract_pages(pdf_path: str) -> List[str]:
+    """Text of each page, in order (index 0 = page 1)."""
+    with open(pdf_path, "rb") as file:
+        pages = [page.extract_text() or "" for page in pypdf.PdfReader(file).pages]
+    # ponytail: no OCR; a scanned PDF (no text layer) is refused. Add pytesseract if one is ever needed.
+    if sum(len(p.strip()) for p in pages) < 100:
+        raise Exception("This PDF has no text layer (a scan?). Only text PDFs are supported.")
+    return pages
 
 
-def extract_text_from_pdf(
-    pdf_path: str, use_ocr: bool = False, ocr_fallback: bool = True, ocr_dpi: int = 300
-) -> str:
-    """
-    Extract text from a PDF file.
-    Args:
-    - pdf_path: Path to PDF file
-    - use_ocr: If True, use OCR directly (skip text extraction)
-    - ocr_fallback: If True, fall back to OCR if text extraction yields little/no text
-    - ocr_dpi: DPI for OCR image conversion (if OCR is used)
-    Returns:
-    - Extracted text from all pages
-    """
-    text = ""
-
-    # Try text extraction first (unless OCR is explicitly requested)
-    if not use_ocr and PDF_LIBRARY:
-        try:
-            logger.info("Attempting text extraction from PDF...")
-            with open(pdf_path, "rb") as file:
-                pdf_reader = PyPDF2.PdfReader(file)
-                num_pages = len(pdf_reader.pages)
-                logger.info(f"PDF has {num_pages} pages")
-
-                for page_num, page in enumerate(pdf_reader.pages):
-                    page_text = page.extract_text()
-                    if page_text:
-                        text += page_text + "\n"
-                    else:
-                        logger.debug(f"Page {page_num + 1} returned no text")
-
-            # Check if we got meaningful text
-            text_length = len(text.strip())
-            logger.info(f"Extracted {text_length} characters via text extraction")
-
-            # If text extraction yielded little text and OCR fallback is enabled, try OCR
-            if text_length < 100 and ocr_fallback and OCR_AVAILABLE:
-                logger.warning(
-                    f"Text extraction yielded only {text_length} characters. Falling back to OCR..."
-                )
-                try:
-                    ocr_text = extract_text_with_ocr(pdf_path, dpi=ocr_dpi)
-                    if len(ocr_text.strip()) > text_length:
-                        logger.info(
-                            f"OCR extracted {len(ocr_text)} characters (more than text extraction)"
-                        )
-                        return ocr_text
-                    else:
-                        logger.warning(
-                            "OCR did not extract more text. Using text extraction result."
-                        )
-                except Exception as ocr_error:
-                    logger.warning(
-                        f"OCR fallback failed: {ocr_error}. Using text extraction result."
-                    )
-
-            if text_length > 0:
-                return text.strip()
-            else:
-                raise Exception("Text extraction returned no text")
-
-        except Exception as e:
-            logger.warning(f"Text extraction failed: {e}")
-            if not ocr_fallback or not OCR_AVAILABLE:
-                raise Exception(f"Error extracting text from PDF: {str(e)}")
-            # Fall through to OCR
-
-    # Use OCR if explicitly requested or as fallback
-    if use_ocr or (ocr_fallback and OCR_AVAILABLE):
-        if not OCR_AVAILABLE:
-            raise ImportError(
-                "OCR requested but libraries not available. Install with: pip install pytesseract pdf2image and install Tesseract OCR: https://github.com/tesseract-ocr/tesseract"
-            )
-        logger.info("Using OCR for text extraction...")
-        return extract_text_with_ocr(pdf_path, dpi=ocr_dpi)
-
-    # If we get here, text extraction failed and OCR is not available
-    raise Exception(
-        "Could not extract text from PDF. Text extraction failed and OCR is not available. "
-        "Install OCR libraries: pip install pytesseract pdf2image"
-    )
-
-
-def chunk_text(
-    text: str, 
-    chunk_size: int = 1000, 
-    overlap: int = 200
-) -> List[str]:
-    """Split text into overlapping chunks."""
-    chunks = []
+def chunk_text(text: str, chunk_size: int = 300, overlap: int = 50) -> List[str]:
+    """Split text into overlapping chunks of `chunk_size` words (300 words is about 400 tokens)."""
     words = text.split()
+    return [" ".join(words[i : i + chunk_size]) for i in range(0, len(words), chunk_size - overlap)]
 
-    for i in range(0, len(words), chunk_size - overlap):
-        chunk = " ".join(words[i : i + chunk_size])
-        chunks.append(chunk)
 
-    return chunks
+def chunk_pages(pages: List[str], chunk_size: int = 300, overlap: int = 50) -> List[Tuple[int, str]]:
+    """(page number, chunk) pairs. Chunks never cross a page, so every citation has one exact page."""
+    return [(n, chunk) for n, text in enumerate(pages, 1) for chunk in chunk_text(text, chunk_size, overlap)]
 
 
 def create_embeddings(texts: List[str]) -> List[List[float]]:
@@ -198,86 +56,42 @@ def create_embeddings(texts: List[str]) -> List[List[float]]:
 
 def ingest_pdf(
     pdf_path: str,
-    use_ocr: bool = False,
-    ocr_fallback: bool = True,
-    ocr_dpi: int = 300,
-    chunk_size: int = 1000,
-    chunk_overlap: int = 200,
+    chunk_size: int = 300,
+    chunk_overlap: int = 50,
 ) -> Dict:
-    """
-    Ingest a PDF: extract, chunk, embed, and store in vector database.
-    Args:
-    - pdf_path: Path to PDF file
-    - use_ocr: If True, use OCR directly (skip text extraction)
-    - ocr_fallback: If True, fall back to OCR if text extraction yields little/no text
-    - ocr_dpi: DPI for OCR image conversion (higher = better quality, slower)
-    - chunk_size: Size of text chunks in characters
-    - chunk_overlap: Overlap between chunks in characters
-    Returns:
-        dict with number of chunks ingested and extraction method used
-    """
-    # Extract text (with optional OCR)
-    extraction_method = "ocr" if use_ocr else "text"
-    
-    try:
-        text = extract_text_from_pdf(
-            pdf_path, 
-            use_ocr=use_ocr, 
-            ocr_fallback=ocr_fallback, 
-            ocr_dpi=ocr_dpi
-        )
-        if ocr_fallback and not use_ocr:
-            # Check if OCR was actually used (by checking if text length suggests OCR)
-            # This is approximate - OCR text tends to have more whitespace
-            if len(text) > 1000:  # If we got substantial text, likely OCR was used
-                extraction_method = "text_with_ocr_fallback"
-    except Exception as e:
-        logger.error(f"Text extraction failed: {e}")
-        raise
-
-    if not text or len(text.strip()) < 10:
-        raise Exception(
-            "Extracted text is too short or empty. PDF may be corrupted or unreadable."
-        )
-
-    logger.info(f"Extracted {len(text)} characters using {extraction_method} method")
-
-    # Chunk text
-    chunks = chunk_text(text, chunk_size=chunk_size, overlap=chunk_overlap)
-    logger.info(f"Created {len(chunks)} chunks from PDF")
-
-    if len(chunks) == 0:
+    """Ingest a PDF: extract each page, chunk, embed, and store in Firestore with page numbers."""
+    pages = extract_pages(pdf_path)
+    chunks = chunk_pages(pages, chunk_size, chunk_overlap)
+    if not chunks:
         raise Exception("No chunks created from PDF. Text may be too short.")
+    logger.info(f"Created {len(chunks)} chunks from {len(pages)} pages")
 
-    # Create embeddings
-    logger.info("Creating embeddings for chunks...")
-    embeddings = create_embeddings(chunks)
+    embeddings: List[List[float]] = []
+    for i in range(0, len(chunks), 100):  # one embeddings request per 100 chunks
+        embeddings += create_embeddings([text for _, text in chunks[i : i + 100]])
 
-    # Prepare metadata
-    filename = os.path.basename(pdf_path)
-    rows = [
-        {
-            "source": filename,
-            "chunk_index": i,
-            "total_chunks": len(chunks),
-            "extraction_method": extraction_method,
-            "content": chunks[i],
-            "embedding": Vector(embeddings[i]),
-        }
-        for i in range(len(chunks))
-    ]
+    filename = safe_name(os.path.basename(pdf_path))
     writer = firestore_client().bulk_writer()  # batches the writes, no 500-per-batch limit to handle
-    for row in rows:
-        writer.create(chunks_collection().document(), row)
+    for i, ((page, text), embedding) in enumerate(zip(chunks, embeddings)):
+        writer.create(
+            chunks_collection().document(),
+            {
+                "source": filename,
+                "page": page,
+                "chunk_index": i,
+                "total_chunks": len(chunks),
+                "content": text,
+                "embedding": Vector(embedding),
+            },
+        )
     writer.close()
-
-    logger.info(f"Successfully ingested {len(chunks)} chunks into vector database")
+    logger.info(f"Ingested {len(chunks)} chunks into {settings.rag_collection}")
 
     return {
         "chunks": len(chunks),
         "filename": filename,
-        "extraction_method": extraction_method,
-        "text_length": len(text),
+        "extraction_method": "text",
+        "text_length": sum(len(p) for p in pages),
     }
 
 
@@ -292,4 +106,4 @@ if __name__ == "__main__":
             result = ingest_pdf(pdf_path)
             print(f"{result['chunks']} chunks from {filename} stored successfully!\n")
 
-    print("All PDFs ingested successfully into 'medical_documents' collection!")
+    print(f"All PDFs ingested into Firestore collection '{settings.rag_collection}'.")

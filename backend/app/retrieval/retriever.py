@@ -34,8 +34,9 @@ def firestore_client() -> firestore.Client:
 
 
 def chunks_collection():
-    """rag_chunks/{id}: content, source, chunk_index, total_chunks, extraction_method, embedding (vector)."""
-    return firestore_client().collection("rag_chunks")
+    """{settings.rag_collection}/{id}: content, source, page (1-based; missing on old chunks),
+    chunk_index, total_chunks, extraction_method, embedding (vector)."""
+    return firestore_client().collection(settings.rag_collection)
 
 
 # Configuration
@@ -129,6 +130,7 @@ def retrieve_relevant_chunks(
                 "chunk_id": doc.id,
                 "source": row.get("source", "Unknown"),
                 "chunk_index": row.get("chunk_index", i),
+                "page": row.get("page"),
                 "total_chunks": row.get("total_chunks", 0),
                 "initial_rank": i + 1,
             }
