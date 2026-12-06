@@ -31,8 +31,9 @@ class Settings(BaseSettings):
     # Chat messages + /rag/ask calls per account per UTC day on the app's OpenAI key.
     daily_message_limit: int = 50
     # Firestore collection holding the RAG chunks. A re-ingest goes into a new one, and the
-    # app switches only after the evals show it is better.
-    rag_collection: str = "rag_chunks"
+    # app switches only after the evals show it is better. v2 = page-numbered ~400-token chunks
+    # (retrieval hit@5 0.72 -> 0.92, 2026-12-05).
+    rag_collection: str = "rag_chunks_v2"
 
     @field_validator("allowed_origins", mode="before")
     @classmethod
