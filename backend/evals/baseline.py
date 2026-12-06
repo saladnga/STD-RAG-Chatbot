@@ -80,9 +80,9 @@ def report(baseline: dict) -> str:
 def main():
     suites = {
         "retrieval": run_retrieval.main()["summary"],
-        "triage": run_triage.main()["summary"],
     }
     client = run_llm.sync_client(run_llm.settings.openai_api_key)
+    suites["triage"] = spread([run_triage.main(client=client)["summary"] for _ in range(RUNS)])
     for suite in ["rag", "safety"]:
         runs = [run_llm.run_suite(client, suite)["summary"] for _ in range(RUNS)]
         suites[f"{suite}-llm"] = spread(runs)

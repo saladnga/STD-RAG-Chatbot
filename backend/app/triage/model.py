@@ -2,7 +2,6 @@ import json
 import pandas as pd
 import os
 import numpy as np
-import re
 from typing import List, Optional, Tuple
 
 from xgboost.sklearn import XGBClassifier
@@ -17,77 +16,12 @@ import joblib
 # Load resources and configuration
 current_dir = os.path.dirname(os.path.abspath(__file__))
 
-# Load a dictionary that maps detected symptom phrases to model feature names
-with open(os.path.join(current_dir, "symptom_map.json"), "r") as x:
-    symptom_map = json.load(x)
-
 # Store column order used in training (for inference)
 model_feature_column = []
 
 # Global model and encoder (loaded at runtime)
 _model = None
 _label_encoder = None
-
-
-# Words that flip a matched symptom from "present" to "denied" when they
-# appear shortly before it, e.g. "no odor", "denies pain", "don't have itching".
-NEGATION_WORDS = {
-    "no", "not", "n't", "dont", "don't", "denies", "denied",
-    "without", "never", "none", "negative",
-}
-NEGATION_WINDOW_WORDS = 4  # how many words back to look for a negation cue
-
-
-def _is_negated(text: str, match_start: int) -> bool:
-    """True if a negation word appears within a few words before this match."""
-    preceding_words = text[:match_start].split()[-NEGATION_WINDOW_WORDS:]
-    return any(w.strip(".,!?") in NEGATION_WORDS for w in preceding_words)
-
-
-def process_text_to_feature(text: str, base_feature: list) -> dict:
-    """
-    Convert text description to feature dictionary using regex phrase matching.
-    No spaCy dependency - uses symptom_map.json for pattern matching.
-    A phrase preceded by a negation word ("no", "not", "denies", ...) within
-    NEGATION_WINDOW_WORDS words is treated as denied, not present.
-
-    Args:
-        text: Text description of symptoms
-        base_feature: List of feature column names in exact training order
-
-    Returns:
-        Dictionary with all features from base_feature, values set to 0 or 1
-    """
-    # 1. Initialize all features to 0 (ensures all features are present)
-    features = {col: 0 for col in base_feature}
-
-    # 2. Normalize text for matching (lowercase, remove extra whitespace)
-    text_lower = text.lower().strip()
-    text_normalized = re.sub(r'\s+', ' ', text_lower)  # Normalize whitespace
-
-    # 3. Match symptom phrases from symptom_map, longest first so more specific
-    # phrases win over shorter ones they contain.
-    symptom_phrases = sorted(symptom_map.keys(), key=len, reverse=True)
-
-    for phrase in symptom_phrases:
-        phrase_lower = phrase.lower().strip()
-        pattern = r'\b' + re.escape(phrase_lower) + r'\b'
-        match = re.search(pattern, text_normalized, re.IGNORECASE)
-        if match and not _is_negated(text_normalized, match.start()):
-            feature_name = symptom_map[phrase]
-            if feature_name and feature_name in features:
-                features[feature_name] = 1
-
-    # Demographic/behavioral fields default to 0 (not collected) rather than a
-    # fabricated value - previously every prediction was silently fed age=30,
-    # new_partners=1, condom=sometimes regardless of who was actually asking.
-
-    # Ensure all base_feature columns are present (defensive check)
-    for col in base_feature:
-        if col not in features:
-            features[col] = 0
-
-    return features
 
 
 def compute_symptom_probabilities(df: pd.DataFrame, label_encoder: LabelEncoder) -> dict:
@@ -525,11 +459,8 @@ if __name__ == "__main__":
         model, feature_column, label_encoder = result
         print("Testing....")
 
-        # Testing input
-        text = "it burns when i pee and i have a bad odor"
-
-        # Convert inputs to feature vector
-        feature_dict = process_text_to_feature(text, feature_column)
+        # Testing input: burning when peeing and a fishy odor
+        feature_dict = {col: int(col in ("dysuria", "odor_fishy")) for col in feature_column}
         # Ensure features are in the correct order matching training data
         feature_df = pd.DataFrame([feature_dict], columns=feature_column)
         # Verify all features are present (fill missing with 0)
@@ -548,7 +479,7 @@ if __name__ == "__main__":
         class_probability = dict(zip(label_encoder.classes_, prediction_probability[0]))
 
         # Display result
-        print(f"Input text: '{text}'")
+        print("Input: dysuria + fishy odor")
         print(
             f"Mapped features: dysuria={feature_dict.get('dysuria', 0)}, odor_fishy={feature_dict.get('odor_fishy', 0)}"
         )

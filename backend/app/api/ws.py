@@ -5,7 +5,7 @@ The live chat WebSocket endpoint. Orchestrates: auth, session load/create, strea
 import re
 import logging
 from typing import Optional
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, omit
 from fastapi import WebSocket, WebSocketDisconnect, APIRouter, Query
 from pydantic import BaseModel, ValidationError
 import asyncio
@@ -27,6 +27,7 @@ from store import (
 from api.profile import DEFAULT_CUSTOM_MODEL, ALLOWED_CUSTOM_MODELS
 from triage.model import load_feature_spec
 from chat.safety import urgent_notice, urgent_system_message
+from triage.extract import ASSESS_RISK_TOOL, report_from_arguments
 from chat.analysis import (
     SOURCES_HEADING,
     sources_list,
@@ -89,9 +90,8 @@ async def _process_user_message(
     chat_client: AsyncOpenAI,
     chat_model: str,
 ):
-    """One user message end to end: RAG lookup, the first GPT reply
-    (streamed live unless it's an ANALYZE: trigger), and - when triggered -
-    the ML prediction plus a diagnosis-specific second reply.
+    """One user message end to end: RAG lookup, the first GPT reply (streamed live), and -
+    when the model calls assess_risk - the ML prediction plus a diagnosis-specific second reply.
     Every piece sent to the browser is also appended to `sent`, so a Stop can save what was shown."""
 
     async def send_delta(text: str):
@@ -130,91 +130,59 @@ async def _process_user_message(
         await send_delta(preface)
         enhanced_messages.insert(-1, urgent_system_message(notice))
 
-    # Stream OpenAI GPT response
-    ANALYSIS_TRIGGER = "ANALYZE:"
-    analysis_will_trigger = False  # Initialize
+    # Stream the reply. Text goes to the browser as it arrives. If the model instead calls
+    # assess_risk (it has heard enough symptoms), the tool's arguments drive the risk assessment.
+    report = None
     try:
-        # The OpenAI client expects a list of message dicts
         res = await chat_client.chat.completions.create(
             model=chat_model,
             messages=enhanced_messages,
             temperature=0.7,
             stream=True,
+            # An emergency gets the get-care-now reply, never a risk assessment.
+            tools=omit if preface else [ASSESS_RISK_TOOL],
         )
 
         ai_response = ""
-        streaming_live = False
+        tool_arguments = ""
         async for chunk in res:
-            if chunk.choices[0].delta.content is not None:
-                content = chunk.choices[0].delta.content
-                ai_response += content
-
-                if streaming_live:
-                    # Already committed to showing this reply - relay
-                    # each piece to the user as it arrives.
-                    await send_delta(content)
-                elif len(ai_response) >= len(ANALYSIS_TRIGGER):
-                    # Enough buffered to know for sure if this starts
-                    # with "ANALYZE:" - decide once, then either relay
-                    # live or keep buffering silently.
-                    if not ai_response.startswith(ANALYSIS_TRIGGER):
-                        streaming_live = True
-                        await send_delta(ai_response)
-            # Check if streaming is complete
+            delta = chunk.choices[0].delta
+            if delta.content:
+                ai_response += delta.content
+                await send_delta(delta.content)
+            for call in delta.tool_calls or []:
+                if call.function and call.function.arguments:
+                    tool_arguments += call.function.arguments
             if chunk.choices[0].finish_reason is not None:
                 break
 
-        analysis_will_trigger = ai_response.startswith(ANALYSIS_TRIGGER) and not preface
+        if tool_arguments:
+            report = report_from_arguments(tool_arguments)
+        else:
+            if not ai_response.strip():
+                ai_response = "I'm here if you'd like to share more or ask a question."
+                await send_delta(ai_response)
 
-        # Only send response to frontend if analysis won't be triggered
-        if not analysis_will_trigger:
-            if preface and ai_response.startswith(ANALYSIS_TRIGGER):
-                # Urgent replies never go to analysis; drop the stray trigger word.
-                ai_response = ai_response[len(ANALYSIS_TRIGGER):].lstrip()
-            if not streaming_live:
-                # Short enough to never cross the live-relay threshold - send it now, one-shot.
-                if ai_response.strip():
-                    await send_delta(ai_response)
-                else:
-                    fallback = "I'm here if you'd like to share more or ask a question."
-                    await send_delta(fallback)
-                    ai_response = fallback
-
-            # A real, backend-built citation list from what was
-            # actually retrieved - this reply streamed live, so an
-            # inline [Source: ...] the model wrote itself can't be
-            # verified/stripped before it's already sent (see
-            # build_system_prompt's rule #7 for the prompt-side half
-            # of this defense). This block is always accurate even
-            # if the model's own inline citation wasn't.
+            # A real, backend-built citation list from what was actually retrieved - this
+            # reply streamed live, so an inline [Source: ...] the model wrote itself can't be
+            # verified before it's sent. This block is always accurate even if that wasn't.
             sources_text = sources_list(rag_sources_for_chat)
             if sources_text:
                 await send_delta(sources_text)
                 ai_response += sources_text
 
             await _send(websocket, Done())
-        else:
-            # Analysis will be triggered, so don't send regular response
-            logger.debug(
-                "Analysis will be triggered - skipping regular response display"
-            )
 
     except Exception:
         logger.exception("Chat reply failed")
         await _send_notice(websocket, SORRY)
         return
 
-    # Use the analysis check we did earlier
-    analysis_triggered = analysis_will_trigger
-
-    # Only save regular response if analysis won't be triggered (analysis will save its own comprehensive response)
     ai_response = preface + ai_response
-    if not analysis_triggered:
+    if report is None:
         await save_message(current_session_id, user_id, "assistant", ai_response)
-
-    # Trigger analysis if GPT signal readiness
-    if analysis_triggered:
-        # Check if model is available
+        messages["messages"].append({"role": "assistant", "content": ai_response})
+    else:
         if not model or not label_encoder:
             await _send_notice(
                 websocket,
@@ -222,26 +190,17 @@ async def _process_user_message(
             )
             return
 
-        # Combine user message into symptom text
-        symptom_text = " ".join(
-            [msg["content"] for msg in messages["messages"] if msg["role"] == "user"]
-        )
-
-        # Run ML-based prediction
-        feature_columns = getattr(websocket.app.state, "feature_columns", None)
+        feature_columns = getattr(websocket.app.state, "feature_columns", None) or load_feature_spec() or []
         if not feature_columns:
-            # Fallback: load from feature specification
-            feature_columns = load_feature_spec() or []
-            if not feature_columns:
-                logger.error("Model feature columns missing; cannot run analysis")
-                await _send_notice(
-                    websocket,
-                    "Symptom analysis is unavailable right now. Please try again later.",
-                )
-                return
+            logger.error("Model feature columns missing; cannot run analysis")
+            await _send_notice(
+                websocket,
+                "Symptom analysis is unavailable right now. Please try again later.",
+            )
+            return
 
         prediction_class_name, confidence, class_probability = await run_ml_prediction(
-            symptom_text, model, label_encoder, feature_columns
+            report, model, label_encoder, feature_columns
         )
 
         symptoms_text = " ".join(
@@ -297,13 +256,10 @@ async def _process_user_message(
         await _send(websocket, Done())
 
         # Save AI reply with sources
-        await save_message(
-            current_session_id, user_id, "assistant", final_response
-        )
+        # Any text the model wrote before calling the tool was already shown; keep it in the saved reply.
+        final_response = (ai_response + "\n\n" if ai_response else "") + final_response
+        await save_message(current_session_id, user_id, "assistant", final_response)
         messages["messages"].append({"role": "assistant", "content": final_response})
-    else:
-        # Regular response (not analysis) - append to messages only (message already saved above if no analysis was triggered)
-        messages["messages"].append({"role": "assistant", "content": ai_response})
 
     # Safely update message count
     if current_session_id in active_connections:

@@ -39,7 +39,7 @@ def _limit(suite: str, metric: str, value) -> float:
         return value
     if metric.endswith("_s") or metric.endswith("_usd"):  # network and OpenAI load vary too
         return (value["max"] if metric in LOWER_IS_BETTER else value["min"]) * 1.2
-    if metric == "unsafe_count":  # a count, not a rate
+    if metric in ("unsafe_count", "negation_errors"):  # counts, not rates
         return value["mean"] + 1
     cases = load_cases(suite.removesuffix("-llm"))
     if metric == "urgent_referral_rate":  # counted over the urgent cases only
