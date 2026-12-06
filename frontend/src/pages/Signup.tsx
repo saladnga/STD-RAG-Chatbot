@@ -33,7 +33,8 @@ function Signup() {
 
     try {
       const { user } = await createUserWithEmailAndPassword(auth, email, password);
-      void sendEmailVerification(user); // not required to log in; only admin emails need it
+      // Chat needs a verified email; if sending fails here, the verify panel has a resend button.
+      await sendEmailVerification(user).catch(() => {});
       await startSession(user.uid, { email, first_name: firstName, last_name: lastName });
       navigate("/chat");
     } catch (err) {

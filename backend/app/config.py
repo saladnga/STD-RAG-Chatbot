@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     allow_unauthenticated_rag_upload: bool = False  # local development only
     firebase_project_id: str = "troy-healthlink"
     cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    # Chat messages + /rag/ask calls per account per UTC day on the app's OpenAI key.
+    daily_message_limit: int = 50
 
     @field_validator("allowed_origins", mode="before")
     @classmethod

@@ -1,13 +1,69 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
+import { sendEmailVerification } from "firebase/auth";
 import { MenuOutlined } from "@ant-design/icons";
 import ChatWindow from "../components/ChatWindow";
 import PulseTrace from "../components/PulseTrace";
 import { SessionSidebar } from "../components/SessionSidebar";
+import { auth, authErrorMessage } from "../lib/firebase";
 import {
   getCurrentSessionId,
   setCurrentSessionId,
   clearCurrentSessionId,
+  clearAuth,
 } from "../lib/storage";
+
+// The backend refuses chat for unverified emails (close code 4003), so ask for the link first.
+function VerifyEmail({ onVerified }: { onVerified: () => void }) {
+  const [note, setNote] = useState("");
+  const user = auth.currentUser;
+
+  const checkVerified = async () => {
+    if (!user) return;
+    await user.reload();
+    if (!user.emailVerified) {
+      setNote("Not verified yet. Click the link in the email, then try again.");
+      return;
+    }
+    await user.getIdToken(true); // the old token still says "not verified"
+    onVerified();
+  };
+
+  const resend = async () => {
+    if (!user) return;
+    try {
+      await sendEmailVerification(user);
+      setNote("Sent. Check your inbox and spam folder.");
+    } catch (err) {
+      setNote(authErrorMessage(err));
+    }
+  };
+
+  const logOut = () => {
+    clearAuth();
+    window.location.href = "/login";
+  };
+
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center text-center px-6 font-mono">
+      <h2 className="font-bold text-3xl text-troy-ink mb-2">Verify your email</h2>
+      <p className="text-troy-ink/60 max-w-sm mb-6">
+        We sent a link to {user?.email}. Click it, then press the button below.
+      </p>
+      <div className="flex flex-wrap justify-center gap-3">
+        <button onClick={checkVerified} className="bg-troy-red hover:bg-troy-dark text-white px-6 py-3">
+          I've verified
+        </button>
+        <button onClick={resend} className="border border-troy-line text-troy-ink px-6 py-3">
+          Resend email
+        </button>
+        <button onClick={logOut} className="text-troy-ink/60 underline px-6 py-3">
+          Log out
+        </button>
+      </div>
+      {note && <p role="status" className="text-troy-ink/80 mt-4 max-w-sm">{note}</p>}
+    </div>
+  );
+}
 
 export default function ChatLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -19,6 +75,11 @@ export default function ChatLayout() {
     () => getCurrentSessionId() !== null,
   );
   const [sessionsVersion, setSessionsVersion] = useState(0);
+  const [verified, setVerified] = useState<boolean | null>(null); // null until Firebase restores the login
+
+  useEffect(() => {
+    auth.authStateReady().then(() => setVerified(auth.currentUser?.emailVerified ?? true));
+  }, []);
 
   const handleSelectSession = (sessionId: string) => {
     setCurrentSessionId(sessionId);
@@ -93,7 +154,9 @@ export default function ChatLayout() {
           <div className="w-10" /> {/* Spacer for centering */}
         </div>
 
-        {chatStarted ? (
+        {verified === false ? (
+          <VerifyEmail onVerified={() => setVerified(true)} />
+        ) : verified === null ? null : chatStarted ? (
           <ChatWindow
             sessionId={currentSessionId}
             onSessionCreated={handleSessionCreated}

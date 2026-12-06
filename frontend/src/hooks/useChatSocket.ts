@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { API_URL, apiFetch } from "../lib/api";
 import { clearAuth, getToken, getUser } from "../lib/storage";
+import type { ClientFrame, ServerFrame } from "../lib/frames";
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -26,6 +27,7 @@ export function useChatSocket({
   const wsRef = useRef<WebSocket | null>(null);
   const currentMessageRef = useRef("");
   const isStreamingRef = useRef(false);
+  const [isReplying, setIsReplying] = useState(false); // from sending a message until its done/notice
   // Separate from reconnectAttempt (a state var that only exists to trigger a reopen) - resetting a ref on connect doesn't itself force a reopen.
   const backoffCountRef = useRef(0);
 
@@ -72,75 +74,90 @@ export function useChatSocket({
         loadChatHistory(sessionId);
       }
 
+      // The token goes in the first message, not the URL, so it never ends up in proxy logs.
       const wsBase = API_URL.replace(/^http/, "ws");
-      const wsUrl = `${wsBase}/ws/chat?token=${token}${
-        sessionId ? `&session_id=${sessionId}` : ""
-      }`;
-      ws = new WebSocket(wsUrl);
+      const socket = new WebSocket(
+        `${wsBase}/ws/chat${sessionId ? `?session_id=${sessionId}` : ""}`,
+      );
+      ws = socket;
 
-      ws.onopen = () => {
+      socket.onopen = () => {
+        const auth: ClientFrame = { type: "auth", token };
+        socket.send(JSON.stringify(auth));
         setIsConnected(true);
         backoffCountRef.current = 0; // connected - next drop starts backoff over
       };
 
-      ws.onmessage = (event) => {
-        const chunk = event.data;
-
-        // Backend announces the session id right after connecting - capture it so a refresh resumes this chat instead of silently starting a new one.
-        if (chunk.startsWith("__SESSION__:")) {
-          onSessionCreated(chunk.slice("__SESSION__:".length));
-          return;
-        }
-
-        // Keepalive during a slow/silent reply (RAG lookup, a fully-buffered
-        // LLM call) - nothing to render, just proof the connection is alive.
-        if (chunk === "__PING__") {
-          return;
-        }
-
-        if (chunk === "__DONE__") {
-          setIsTyping(false);
-          isStreamingRef.current = false;
-          onResponseComplete(); // sidebar title/order may have changed server-side
-          return;
-        }
-
-        if (!isStreamingRef.current) {
-          isStreamingRef.current = true;
-          currentMessageRef.current = chunk;
-          setIsTyping(false); // real content is here now, drop the placeholder
-          setMessages((prev) => [
-            ...prev,
-            { role: "assistant", content: chunk, timestamp: new Date() },
-          ]);
-          return;
-        }
-
-        currentMessageRef.current += chunk;
-        setMessages((prev) => {
-          const next = [...prev];
-          const last = next.length - 1;
-          if (last >= 0 && next[last].role === "assistant") {
-            next[last] = {
-              ...next[last],
-              content: currentMessageRef.current,
-              timestamp: new Date(),
-            };
-          }
-          return next;
-        });
+      const endReply = () => {
+        setIsTyping(false);
+        setIsReplying(false);
+        isStreamingRef.current = false;
+        onResponseComplete(); // sidebar title/order may have changed server-side
       };
 
-      ws.onerror = () => setIsConnected(false);
+      const addAssistantMessage = (content: string) =>
+        setMessages((prev) => [
+          ...prev,
+          { role: "assistant", content, timestamp: new Date() },
+        ]);
 
-      ws.onclose = (event) => {
+      socket.onmessage = (event) => {
+        const frame = JSON.parse(event.data) as ServerFrame;
+        switch (frame.type) {
+          // Capture the session id so a refresh resumes this chat instead of starting a new one.
+          case "session":
+            onSessionCreated(frame.id);
+            return;
+          case "notice":
+            addAssistantMessage(frame.text);
+            endReply();
+            return;
+          // busy / bad_frame refer to a message the UI shouldn't have sent; the running reply carries on.
+          case "error":
+            console.warn(`Chat socket: ${frame.code} - ${frame.message}`);
+            return;
+          case "done":
+            endReply();
+            return;
+          case "delta":
+            if (!isStreamingRef.current) {
+              isStreamingRef.current = true;
+              currentMessageRef.current = frame.text;
+              setIsTyping(false); // real content is here now, drop the placeholder
+              addAssistantMessage(frame.text);
+              return;
+            }
+            currentMessageRef.current += frame.text;
+            setMessages((prev) => {
+              const next = [...prev];
+              const last = next.length - 1;
+              if (last >= 0 && next[last].role === "assistant") {
+                next[last] = {
+                  ...next[last],
+                  content: currentMessageRef.current,
+                  timestamp: new Date(),
+                };
+              }
+              return next;
+            });
+        }
+      };
+
+      socket.onerror = () => setIsConnected(false);
+
+      socket.onclose = (event) => {
         setIsConnected(false);
+        setIsTyping(false);
+        setIsReplying(false); // a reply can't finish on a closed socket
+        isStreamingRef.current = false;
         if (event.code === 4001) {
           // Login expired or invalid: retrying with the same token can never work.
           clearAuth();
           window.location.href = "/login";
           return;
         }
+        // Email not verified: ChatLayout shows the verify panel; retrying can't help.
+        if (event.code === 4003) return;
         if (!cancelled) {
           // Exponential backoff, capped at 30s: 1s, 2s, 4s, 8s, 16s, 30s, 30s...
           // Resets to 1s once a connection actually succeeds (see onopen).
@@ -152,7 +169,7 @@ export function useChatSocket({
         }
       };
 
-      wsRef.current = ws;
+      wsRef.current = socket;
     });
 
     return () => {
@@ -161,16 +178,21 @@ export function useChatSocket({
     };
   }, [sessionId, onSessionCreated, onResponseComplete, reconnectAttempt]);
 
+  const send = (frame: ClientFrame) => wsRef.current?.send(JSON.stringify(frame));
+
   const sendText = (text: string) => {
-    if (!text.trim() || !wsRef.current || !isConnected) return;
+    if (!text.trim() || !wsRef.current || !isConnected || isReplying) return;
     setMessages((prev) => [
       ...prev,
       { role: "user", content: text, timestamp: new Date() },
     ]);
-    wsRef.current.send(text);
+    send({ type: "message", text });
     currentMessageRef.current = "";
     setIsTyping(true); // shows immediately - the reply can take a few seconds
+    setIsReplying(true);
   };
 
-  return { messages, isConnected, isTyping, isLoadingHistory, sendText };
+  const stop = () => send({ type: "stop" });
+
+  return { messages, isConnected, isTyping, isReplying, isLoadingHistory, sendText, stop };
 }

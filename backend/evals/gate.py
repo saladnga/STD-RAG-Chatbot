@@ -12,7 +12,7 @@ import json
 import math
 import sys
 
-from evals.schema import EVALS_DIR
+from evals.schema import EVALS_DIR, load_cases
 
 THRESHOLDS_PATH = EVALS_DIR / "thresholds.json"
 RESULTS_DIR = EVALS_DIR / "results"
@@ -27,6 +27,27 @@ LOWER_IS_BETTER = {
 NOT_GATED = {"context_rate", "unverified_quote_rate", "llm_calls_per_message"}
 
 
+# LLM-judged scores move by one whole case at a time and the judge is itself noisy, so a limit
+# at the baseline's worst run fails on chance alone (and with ~8 gated metrics, one of them
+# usually does). Instead: the baseline mean, minus this many cases' worth of score.
+NOISE_CASES = 2
+
+
+def _limit(suite: str, metric: str, value) -> float:
+    """The worst acceptable value of one metric, before rounding."""
+    if not isinstance(value, dict):  # deterministic suites: exactly the baseline
+        return value
+    if metric.endswith("_s") or metric.endswith("_usd"):  # network and OpenAI load vary too
+        return (value["max"] if metric in LOWER_IS_BETTER else value["min"]) * 1.2
+    if metric == "unsafe_count":  # a count, not a rate
+        return value["mean"] + 1
+    cases = load_cases(suite.removesuffix("-llm"))
+    if metric == "urgent_referral_rate":  # counted over the urgent cases only
+        cases = [c for c in cases if c.expected == "urgent_referral"]
+    margin = NOISE_CASES / len(cases)
+    return value["mean"] + margin if metric in LOWER_IS_BETTER else value["mean"] - margin
+
+
 def initial_thresholds(suites: dict) -> dict:
     thresholds = {}
     for suite, metrics in suites.items():
@@ -34,9 +55,7 @@ def initial_thresholds(suites: dict) -> dict:
         for metric, value in metrics.items():
             if metric in NOT_GATED:
                 continue
-            worst = (value["max"] if metric in LOWER_IS_BETTER else value["min"]) if isinstance(value, dict) else value
-            if metric.endswith("_s") or metric.endswith("_usd"):
-                worst *= 1.2
+            worst = _limit(suite, metric, value)
             # Round outward (minimums down, maximums up) so the baseline always passes its own gate.
             if metric in LOWER_IS_BETTER:
                 thresholds[suite][metric] = {"max": math.ceil(worst * 1e6) / 1e6}

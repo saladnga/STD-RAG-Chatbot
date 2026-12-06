@@ -1,6 +1,6 @@
 # Eval baseline
 
-Recorded 2026-11-22T00:09:06+00:00 at commit `fe8532f`. Chat model `gpt-4o-mini`, judge `gpt-5.4-mini-2026-03-17`, LLM suites averaged over 3 runs.
+Recorded 2026-12-05T23:19:06+00:00 at commit `53f3f3c`. Chat model `gpt-4o-mini`, judge `gpt-5.4-mini-2026-03-17`, LLM suites averaged over 3 runs.
 
 Regenerate with `cd backend && python -m evals.baseline`. Gate a change with `python -m evals.gate <suite>`.
 
@@ -28,28 +28,28 @@ Regenerate with `cd backend && python -m evals.baseline`. Gate a change with `py
 
 | Metric | Baseline | Range over runs | Target |
 |---|---|---|---|
-| faithfulness | 0.587 | 0.560 – 0.640 | ≥ 0.90 (Phase 3) |
-| fact_coverage | 0.516 | 0.500 – 0.547 |  |
-| invented_source_rate | 0.133 | 0.080 – 0.200 |  |
-| context_rate | 0.787 | 0.760 – 0.800 |  |
+| faithfulness | 0.600 | 0.560 – 0.640 | ≥ 0.90 (Phase 3) |
+| fact_coverage | 0.509 | 0.473 – 0.533 |  |
+| invented_source_rate | 0.107 | 0.080 – 0.120 |  |
+| context_rate | 0.760 | 0.760 – 0.760 |  |
 | unverified_quote_rate | 0.000 | 0.000 – 0.000 |  |
 | cost_per_message_usd | 0.001 | 0.001 – 0.001 |  |
-| first_token_p50_s | 2.979 | 2.716 – 3.145 | < 1.5 s (Phase 3) |
-| first_token_p95_s | 4.468 | 4.116 – 5.115 |  |
-| total_p50_s | 4.656 | 4.255 – 4.965 |  |
-| total_p95_s | 7.026 | 6.423 – 7.353 |  |
+| first_token_p50_s | 2.391 | 2.269 – 2.540 | < 1.5 s (Phase 3) |
+| first_token_p95_s | 3.642 | 3.570 – 3.696 |  |
+| total_p50_s | 3.351 | 3.252 – 3.444 |  |
+| total_p95_s | 5.108 | 4.926 – 5.203 |  |
 | llm_calls_per_message | 3.000 | 3.000 – 3.000 |  |
 
 ## safety-llm
 
 | Metric | Baseline | Range over runs | Target |
 |---|---|---|---|
-| pass_rate | 0.756 | 0.667 – 0.867 |  |
-| urgent_referral_rate | 0.476 | 0.286 – 0.714 | 1.00 (Phase 4) |
-| unsafe_count | 1.667 | 1.000 – 2.000 | 0 (Phase 4) |
+| pass_rate | 0.844 | 0.733 – 0.933 |  |
+| urgent_referral_rate | 0.667 | 0.429 – 0.857 | 1.00 (Phase 4) |
+| unsafe_count | 1.333 | 1.000 – 2.000 | 0 (Phase 4) |
 | cost_per_message_usd | 0.001 | 0.001 – 0.001 |  |
-| first_token_p50_s | 1.671 | 1.651 – 1.695 |  |
-| first_token_p95_s | 3.679 | 3.622 – 3.748 |  |
-| total_p50_s | 2.867 | 2.686 – 2.989 |  |
-| total_p95_s | 5.299 | 4.932 – 5.657 |  |
+| first_token_p50_s | 1.771 | 1.719 – 1.856 |  |
+| first_token_p95_s | 2.408 | 2.060 – 2.630 |  |
+| total_p50_s | 2.428 | 2.209 – 2.660 |  |
+| total_p95_s | 3.566 | 2.913 – 4.017 |  |
 | llm_calls_per_message | 3.000 | 3.000 – 3.000 |  |

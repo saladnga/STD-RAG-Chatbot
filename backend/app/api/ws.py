@@ -4,13 +4,15 @@ The live chat WebSocket endpoint. Orchestrates: auth, session load/create, strea
 
 import re
 import logging
-from contextlib import asynccontextmanager
+from typing import Optional
 from openai import AsyncOpenAI
 from fastapi import WebSocket, WebSocketDisconnect, APIRouter, Query
+from pydantic import BaseModel, ValidationError
 import asyncio
 import limits
+from api.frames import Auth, Delta, Done, Error, Message, Notice, Session, Stop, client_frame
 from llm import async_client, DEFAULT_CHAT_MODEL
-from api.deps import limiter, verify_user_token
+from api.deps import DAILY_LIMIT_NOTICE, limiter, verify_user_token
 from config import settings
 
 from store import (
@@ -20,9 +22,11 @@ from store import (
     update_session_title,
     get_user_openai_settings,
     get_profile,
+    use_daily_message,
 )
 from api.profile import DEFAULT_CUSTOM_MODEL, ALLOWED_CUSTOM_MODELS
 from triage.model import load_feature_spec
+from chat.safety import urgent_notice, urgent_system_message
 from chat.analysis import (
     build_system_prompt,
     build_rag_system_message,
@@ -47,40 +51,24 @@ CHAT_RATE_LIMIT = limits.parse("20/minute")
 # No personal key: app's key, cheapest model. Personal key: their key, their chosen model (see auth.py's /openai-key, which owns ALLOWED_CUSTOM_MODELS).
 DEFAULT_MODEL = DEFAULT_CHAT_MODEL
 
-KEEPALIVE_INTERVAL_S = 15  # well under typical reverse-proxy idle timeouts
+AUTH_TIMEOUT_S = 10  # the browser sends its auth frame right after connecting
+SORRY = "Sorry, something went wrong on our side. Please try again."
+# Keepalive: uvicorn sends WebSocket protocol pings every 20s (browsers answer on their own),
+# so a slow reply never leaves the connection silent long enough for a proxy to drop it.
+
+
+async def _send(websocket: WebSocket, frame: BaseModel):
+    await websocket.send_text(frame.model_dump_json())
 
 
 async def _send_notice(websocket: WebSocket, text: str):
-    """Send a short message that is a complete reply on its own. The browser only ends a reply bubble on __DONE__, so skipping it glues the next reply onto this one."""
-    await websocket.send_text(text)
-    await websocket.send_text("__DONE__")
-
-
-@asynccontextmanager
-async def _keepalive(websocket: WebSocket):
-    """
-    Pings the client every KEEPALIVE_INTERVAL_S seconds for as long as the
-    wrapped block runs. A slow RAG lookup or a fully-buffered LLM call (see
-    the citation-fix note below) can otherwise leave the socket silent long
-    enough for a reverse proxy to decide the connection is dead and drop it
-    - the actual cause of a reply that never arrives until a follow-up
-    message lands on a freshly-reconnected socket.
-    """
-
-    async def ping_loop():
-        while True:
-            await asyncio.sleep(KEEPALIVE_INTERVAL_S)
-            await websocket.send_text("__PING__")
-
-    task = asyncio.create_task(ping_loop())
-    try:
-        yield
-    finally:
-        task.cancel()
+    """A short message that is a complete reply on its own."""
+    await _send(websocket, Notice(text=text))
 
 
 async def _process_user_message(
     websocket: WebSocket,
+    sent: list[str],
     user_input: str,
     current_session_id: str,
     user_id: str,
@@ -92,7 +80,12 @@ async def _process_user_message(
 ):
     """One user message end to end: RAG lookup, the first GPT reply
     (streamed live unless it's an ANALYZE: trigger), and - when triggered -
-    the ML prediction plus a diagnosis-specific second reply."""
+    the ML prediction plus a diagnosis-specific second reply.
+    Every piece sent to the browser is also appended to `sent`, so a Stop can save what was shown."""
+
+    async def send_delta(text: str):
+        sent.append(text)
+        await _send(websocket, Delta(text=text))
     # Append user message to DB and in-memory messages list
     await save_message(current_session_id, user_id, "user", user_input)
 
@@ -117,6 +110,15 @@ async def _process_user_message(
     if rag_context:
         enhanced_messages.insert(-1, {"role": "system", "content": build_rag_system_message(rag_context)})
 
+    # Red flags (assault, possible torsion, severe pain with fever...): the fixed notice goes out
+    # first, before the model says anything, and is saved as part of the reply.
+    preface = ""
+    notice = urgent_notice(message_content)
+    if notice:
+        preface = f"**{notice}**\n\n"
+        await send_delta(preface)
+        enhanced_messages.insert(-1, urgent_system_message(notice))
+
     # Stream OpenAI GPT response
     ANALYSIS_TRIGGER = "ANALYZE:"
     analysis_will_trigger = False  # Initialize
@@ -139,29 +141,32 @@ async def _process_user_message(
                 if streaming_live:
                     # Already committed to showing this reply - relay
                     # each piece to the user as it arrives.
-                    await websocket.send_text(content)
+                    await send_delta(content)
                 elif len(ai_response) >= len(ANALYSIS_TRIGGER):
                     # Enough buffered to know for sure if this starts
                     # with "ANALYZE:" - decide once, then either relay
                     # live or keep buffering silently.
                     if not ai_response.startswith(ANALYSIS_TRIGGER):
                         streaming_live = True
-                        await websocket.send_text(ai_response)
+                        await send_delta(ai_response)
             # Check if streaming is complete
             if chunk.choices[0].finish_reason is not None:
                 break
 
-        analysis_will_trigger = ai_response.startswith(ANALYSIS_TRIGGER)
+        analysis_will_trigger = ai_response.startswith(ANALYSIS_TRIGGER) and not preface
 
         # Only send response to frontend if analysis won't be triggered
         if not analysis_will_trigger:
+            if preface and ai_response.startswith(ANALYSIS_TRIGGER):
+                # Urgent replies never go to analysis; drop the stray trigger word.
+                ai_response = ai_response[len(ANALYSIS_TRIGGER):].lstrip()
             if not streaming_live:
                 # Short enough to never cross the live-relay threshold - send it now, one-shot.
                 if ai_response.strip():
-                    await websocket.send_text(ai_response)
+                    await send_delta(ai_response)
                 else:
                     fallback = "I'm here if you'd like to share more or ask a question."
-                    await websocket.send_text(fallback)
+                    await send_delta(fallback)
                     ai_response = fallback
 
             # A real, backend-built citation list from what was
@@ -184,11 +189,10 @@ async def _process_user_message(
                 sources_text = "\n\n**Sources:**\n" + "\n".join(
                     f"{i}. {name}" for i, name in enumerate(filenames[:3], 1)
                 )
-                await websocket.send_text(sources_text)
+                await send_delta(sources_text)
                 ai_response += sources_text
 
-            # Send completion signal to close stream
-            await websocket.send_text("__DONE__")
+            await _send(websocket, Done())
         else:
             # Analysis will be triggered, so don't send regular response
             logger.debug(
@@ -197,16 +201,14 @@ async def _process_user_message(
 
     except Exception:
         logger.exception("Chat reply failed")
-        await websocket.send_text(
-            "Sorry, something went wrong on our side. Please try again."
-        )
-        await websocket.send_text("__DONE__")
+        await _send_notice(websocket, SORRY)
         return
 
     # Use the analysis check we did earlier
     analysis_triggered = analysis_will_trigger
 
     # Only save regular response if analysis won't be triggered (analysis will save its own comprehensive response)
+    ai_response = preface + ai_response
     if not analysis_triggered:
         await save_message(current_session_id, user_id, "assistant", ai_response)
 
@@ -283,8 +285,7 @@ async def _process_user_message(
         # Buffered, not streamed live: the model sometimes invents a bracket citation (e.g. "[Source: CDC]") even with real sources given, so the full reply is checked before anything reaches the user - real sources are listed deterministically below regardless.
         # Upgrade: flush per sentence instead of the whole reply if that ever matters.
         final_response = re.sub(r"\[Source:[^\]]*\]", "", final_response).strip()
-        await websocket.send_text("\n\n")
-        await websocket.send_text(final_response)
+        await send_delta(final_response)
 
         # Add source information if available from RAG - one entry
         # per filename, not per chunk (several chunks often share a source).
@@ -299,11 +300,10 @@ async def _process_user_message(
             sources_text = "\n\n**Sources:**\n" + "\n".join(
                 f"{i}. {name}" for i, name in enumerate(filenames[:3], 1)
             )
-            await websocket.send_text(sources_text)
+            await send_delta(sources_text)
             final_response += sources_text
 
-        # Send completion signal for analysis response
-        await websocket.send_text("__DONE__")
+        await _send(websocket, Done())
 
         # Save AI reply with sources
         await save_message(
@@ -319,34 +319,70 @@ async def _process_user_message(
         active_connections[current_session_id]["message_count"] += 1
 
 
+async def _reply(websocket: WebSocket, user_input: str, session_id: str, user_id: str, messages: dict, *args):
+    """Runs one reply as its own task, so the receive loop can still hear a Stop while it streams."""
+    sent: list[str] = []
+    try:
+        await _process_user_message(websocket, sent, user_input, session_id, user_id, messages, *args)
+    except asyncio.CancelledError:
+        # Stop pressed (or the browser left): keep what the user already saw, marked as cut short.
+        partial = "".join(sent).strip()
+        try:
+            if partial:
+                partial += "\n\n_(stopped)_"
+                messages["messages"].append({"role": "assistant", "content": partial})
+                await save_message(session_id, user_id, "assistant", partial)
+            await _send(websocket, Done(stopped=True))
+        except Exception:
+            pass  # the socket is already gone
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        # Anything _process_user_message didn't handle itself (e.g. the analysis path).
+        # One safe reply, and the socket stays open for the next message.
+        logger.exception("Chat message failed")
+        await _send_notice(websocket, SORRY)
+
+
+async def _authenticate(websocket: WebSocket) -> Optional[dict]:
+    """The first frame must be {"type": "auth", "token": ...}. Returns the user, or None after closing the socket."""
+    try:
+        raw = await asyncio.wait_for(websocket.receive_text(), AUTH_TIMEOUT_S)
+        frame = client_frame.validate_json(raw)
+    except WebSocketDisconnect:
+        return None
+    except (asyncio.TimeoutError, ValidationError):
+        frame = None
+
+    user = await verify_user_token(frame.token) if isinstance(frame, Auth) else None
+    if not user:
+        await websocket.close(code=4001, reason="Unauthorized")
+        return None
+    if not user["email_verified"]:
+        # Every chat message spends OpenAI money, so it needs a real inbox behind the account.
+        await websocket.close(code=4003, reason="Email not verified")
+        return None
+    return user
+
+
 @router.websocket("/chat")
-async def health_chat(
-    websocket: WebSocket, token: str = Query(...), session_id: str = Query(None)
-):
+async def health_chat(websocket: WebSocket, session_id: str = Query(None)):
     """
-    Real-time interactive chatbot with persistent storage.
-    Query Parameters:
-    - token: Firebase ID token
-    - session_id: (Optional) UUID of existing session to resume
-    Workflow:
-    1. Authenticate user via token
-    2. Load or create chat session in database
-    3. Load chat history if resuming
-    4. Stream messages and save to database
-    5. Trigger ML analysis when appropriate
+    Real-time chat with persistent storage. Frames are defined in api/frames.py.
+    1. Accept, then wait for the auth frame (token never goes in the URL)
+    2. Load or create the chat session (?session_id= resumes one) and send its id
+    3. Each message frame runs as a task that streams delta frames and ends with done;
+       a stop frame cancels it, a message while one is running gets error "busy"
     """
 
     # Get model components from app state
     model = websocket.app.state.model
     label_encoder = websocket.app.state.label_encoder
 
-    user = await verify_user_token(token)
+    await websocket.accept()
+    user = await _authenticate(websocket)
     if not user:
-        # Accept first: closing before accept becomes an HTTP 403, and the browser then sees code 1006, never 4001.
-        await websocket.accept()
-        await websocket.close(code=4001, reason="Unauthorized")
         return
-
     user_id = user["id"]
 
     # Decided once per connection, not per message - a user's key/model choice doesn't change mid-conversation.
@@ -363,8 +399,6 @@ async def health_chat(
         chat_client = openai_client
         chat_model = DEFAULT_MODEL
 
-    await websocket.accept()
-
     try:
         # Use the session_id from query parameter if provided, otherwise create new
         session = await get_or_create_session(user_id, session_id)
@@ -372,13 +406,10 @@ async def health_chat(
         chat_history = await load_chat_history(user_id, current_session_id)
 
         # The client has no way to know a brand-new session's id otherwise - without this, refreshing a "new chat" spawns a second, orphaned session.
-        await websocket.send_text(f"__SESSION__:{current_session_id}")
-    except Exception as e:
+        await _send(websocket, Session(id=current_session_id))
+    except Exception:
         logger.exception("Could not load chat session")
-        await websocket.send_text(
-            "Could not load this chat. Please refresh and try again."
-        )
-        await websocket.send_text("__DONE__")
+        await _send_notice(websocket, "Could not load this chat. Please refresh and try again.")
         await websocket.close()
         return
 
@@ -417,10 +448,27 @@ async def health_chat(
         "message_count": len(chat_history),
     }
 
+    reply_task: Optional[asyncio.Task] = None
     try:
         while True:
-            user_input = await websocket.receive_text()
+            try:
+                frame = client_frame.validate_json(await websocket.receive_text())
+            except ValidationError:
+                await _send(websocket, Error(code="bad_frame", message="Unrecognized message."))
+                continue
 
+            if isinstance(frame, Stop):
+                if reply_task and not reply_task.done():
+                    reply_task.cancel()
+                continue
+            if not isinstance(frame, Message):  # a second auth frame
+                await _send(websocket, Error(code="bad_frame", message="Already signed in."))
+                continue
+            if reply_task and not reply_task.done():
+                await _send(websocket, Error(code="busy", message="Still answering. Press Stop or wait for the reply."))
+                continue
+
+            user_input = frame.text
             if len(user_input) > MAX_MESSAGE_LENGTH:
                 await _send_notice(
                     websocket,
@@ -434,31 +482,29 @@ async def health_chat(
                 )
                 continue
 
-            try:
-                async with _keepalive(websocket):
-                    await _process_user_message(
-                        websocket,
-                        user_input,
-                        current_session_id,
-                        user_id,
-                        messages,
-                        model,
-                        label_encoder,
-                        chat_client,
-                        chat_model,
-                    )
-            except WebSocketDisconnect:
-                raise
-            except Exception:
-                # Anything _process_user_message didn't handle itself (e.g. the analysis path).
-                # One safe reply, and the socket stays open for the next message.
-                logger.exception("Chat message failed")
-                await _send_notice(
-                    websocket, "Sorry, something went wrong on our side. Please try again."
+            # Users with their own OpenAI key pay for their messages, so only the app's key is capped.
+            if not user_openai_key and not await use_daily_message(user_id, settings.daily_message_limit):
+                await _send_notice(websocket, DAILY_LIMIT_NOTICE)
+                continue
+
+            reply_task = asyncio.create_task(
+                _reply(
+                    websocket,
+                    user_input,
+                    current_session_id,
+                    user_id,
+                    messages,
+                    model,
+                    label_encoder,
+                    chat_client,
+                    chat_model,
                 )
+            )
 
     except WebSocketDisconnect:
         pass  # normal: the user closed the tab or lost connection
     finally:
-        # Runs on every exit, including crashes, so a dead chat is never left in memory.
+        # Runs on every exit, including crashes, so a dead chat is never left in memory or still calling OpenAI.
+        if reply_task and not reply_task.done():
+            reply_task.cancel()
         active_connections.pop(current_session_id, None)

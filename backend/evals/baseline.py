@@ -10,9 +10,10 @@ so they run RUNS times and the baseline keeps the mean and the range.
 Writes evals/baseline.json and evals/BASELINE.md. Creates evals/thresholds.json the first
 time only; after that, thresholds are changed by hand.
 
-Threshold rule: a metric fails if it is worse than the worst run seen in the baseline.
-That keeps run-to-run noise from failing a check while a real drop still does. Latency and
-cost also depend on network and OpenAI load, so they get 20% headroom on top.
+Threshold rule (gate.initial_thresholds): deterministic suites must match the baseline. LLM
+scores may be up to 2 cases' worth below the baseline mean (CI gates the mean of 3 runs), and
+unsafe_count up to the mean + 1, so run-to-run noise doesn't fail a check while a drop of 3+
+cases still does. Latency and cost get 20% headroom over the worst run.
 """
 
 import json

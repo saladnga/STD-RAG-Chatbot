@@ -1,3 +1,8 @@
+"""The chat WebSocket protocol (api/frames.py), with every database and network call replaced by a fake."""
+
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -5,21 +10,44 @@ from starlette.websockets import WebSocketDisconnect
 import main
 import api.ws as chat
 
-SORRY = "Sorry, something went wrong on our side. Please try again."
+SORRY = chat.SORRY
+
+
+def _chunk(text=None, finish=None):
+    return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text), finish_reason=finish)])
+
+
+class EchoLLM:
+    """Stands in for OpenAI: streams back "echo: <last user message>" in two pieces."""
+
+    def __init__(self):
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    async def create(self, messages, **kwargs):
+        text = f"echo: {messages[-1]['content']}"
+
+        async def stream():
+            yield _chunk(text[:8])
+            yield _chunk(text[8:])
+            yield _chunk(finish="stop")
+
+        return stream()
 
 
 @pytest.fixture
 def client(monkeypatch):
-    """A chat socket with every database and network call replaced by a fake."""
-
     async def fake_verify(token):
-        return {"id": "user-1", "email": "user@example.com"} if token == "good" else None
+        if token == "unverified":
+            return {"id": "user-2", "email": None, "email_verified": False}
+        if token.startswith("good"):  # "good", "good-a", "good-b": one user per token
+            return {"id": f"user-{token}", "email": "user@example.com", "email_verified": True}
+        return None
 
     async def fake_settings(user_id):
         return None, None  # no personal OpenAI key
 
     async def fake_session(user_id, session_id):
-        return {"id": "session-1"}
+        return {"id": f"session-{user_id}"}
 
     async def fake_history(user_id, session_id):
         return []
@@ -30,6 +58,12 @@ def client(monkeypatch):
     async def no_profile(user_id):
         return None
 
+    async def within_budget(user_id, limit):
+        return True
+
+    async def no_rag(question):
+        return "", []
+
     monkeypatch.setattr(chat, "verify_user_token", fake_verify)
     monkeypatch.setattr(chat, "get_user_openai_settings", fake_settings)
     monkeypatch.setattr(chat, "get_or_create_session", fake_session)
@@ -37,55 +71,179 @@ def client(monkeypatch):
     monkeypatch.setattr(chat, "save_message", do_nothing)
     monkeypatch.setattr(chat, "update_session_title", do_nothing)
     monkeypatch.setattr(chat, "get_profile", no_profile)
+    monkeypatch.setattr(chat, "use_daily_message", within_budget)
+    monkeypatch.setattr(chat, "get_rag_context_for_chat", no_rag)
+    monkeypatch.setattr(chat, "openai_client", EchoLLM())
     monkeypatch.setattr(main.app.state, "model", None, raising=False)
     monkeypatch.setattr(main.app.state, "label_encoder", None, raising=False)
     return TestClient(main.app)
 
 
-def test_bad_token_closes_with_4001(client):
+def _signed_in(client, token="good"):
+    """Open the socket, send the auth frame, and read the session frame."""
+    ws = client.websocket_connect("/ws/chat")
+    conn = ws.__enter__()
+    conn.send_json({"type": "auth", "token": token})
+    assert conn.receive_json()["type"] == "session"
+    return ws, conn
+
+
+def _reply(conn):
+    """Read frames until the reply ends; returns (text, last frame)."""
+    text = ""
+    while True:
+        frame = conn.receive_json()
+        if frame["type"] == "delta":
+            text += frame["text"]
+        else:
+            return text, frame
+
+
+def _closed_with(client, first_frame):
     with pytest.raises(WebSocketDisconnect) as closed:
-        with client.websocket_connect("/ws/chat?token=bad") as ws:
+        with client.websocket_connect("/ws/chat") as ws:
+            if first_frame is not None:
+                ws.send_json(first_frame)
             ws.receive_text()
-    assert closed.value.code == 4001
+    return closed.value.code
 
 
-def test_too_long_message_is_a_complete_reply(client):
-    with client.websocket_connect("/ws/chat?token=good") as ws:
-        assert ws.receive_text() == "__SESSION__:session-1"
-        ws.send_text("x" * 2001)
-        assert ws.receive_text().startswith("Message too long")
-        assert ws.receive_text() == "__DONE__"
+def test_reply_streams_as_deltas_then_done(client):
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "hello"})
+    assert _reply(conn) == ("echo: hello", {"type": "done", "stopped": False})
+    ws.__exit__(None, None, None)
 
 
-def test_rate_limited_message_is_a_complete_reply(client, monkeypatch):
+def test_bad_token_closes_with_4001(client):
+    assert _closed_with(client, {"type": "auth", "token": "bad"}) == 4001
+
+
+def test_message_before_auth_closes_with_4001(client):
+    assert _closed_with(client, {"type": "message", "text": "hi"}) == 4001
+
+
+def test_unverified_email_closes_with_4003(client):
+    assert _closed_with(client, {"type": "auth", "token": "unverified"}) == 4003
+
+
+def test_garbage_frame_is_an_error_not_a_crash(client):
+    ws, conn = _signed_in(client)
+    conn.send_text("not json")
+    assert conn.receive_json()["code"] == "bad_frame"
+    conn.send_json({"type": "message", "text": "still here?"})
+    assert _reply(conn)[0] == "echo: still here?"
+    ws.__exit__(None, None, None)
+
+
+def test_too_long_message_is_a_notice(client):
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "x" * 2001})
+    frame = conn.receive_json()
+    assert frame["type"] == "notice" and frame["text"].startswith("Message too long")
+    ws.__exit__(None, None, None)
+
+
+def test_rate_limited_message_is_a_notice(client, monkeypatch):
     monkeypatch.setattr(chat.limiter.limiter, "hit", lambda *args: False)
-    with client.websocket_connect("/ws/chat?token=good") as ws:
-        ws.receive_text()
-        ws.send_text("hello")
-        assert ws.receive_text().startswith("You are sending messages too fast")
-        assert ws.receive_text() == "__DONE__"
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "hello"})
+    assert conn.receive_json()["text"].startswith("You are sending messages too fast")
+    ws.__exit__(None, None, None)
 
 
-def test_unexpected_error_sends_safe_reply_and_keeps_socket_open(client, monkeypatch):
-    async def crash(*args, **kwargs):
-        raise RuntimeError("postgres://admin:secret-password@db.internal")
-
-    monkeypatch.setattr(chat, "get_rag_context_for_chat", crash)
-    with client.websocket_connect("/ws/chat?token=good") as ws:
-        ws.receive_text()
-        for _ in range(2):  # the second round proves the socket survived the first crash
-            ws.send_text("hello")
-            reply = ws.receive_text()
-            assert reply == SORRY
-            assert "secret-password" not in reply
-            assert ws.receive_text() == "__DONE__"
+async def _crash(*args, **kwargs):
+    raise RuntimeError("postgres://admin:secret-password@db.internal")
 
 
-def test_history_load_failure_sends_safe_reply(client, monkeypatch):
-    async def crash(session_id):
+def test_unexpected_error_sends_safe_notice_and_keeps_socket_open(client, monkeypatch):
+    monkeypatch.setattr(chat, "get_rag_context_for_chat", _crash)
+    ws, conn = _signed_in(client)
+    for _ in range(2):  # the second round proves the socket survived the first crash
+        conn.send_json({"type": "message", "text": "hello"})
+        assert conn.receive_json() == {"type": "notice", "text": SORRY}
+    ws.__exit__(None, None, None)
+
+
+def test_history_load_failure_sends_safe_notice(client, monkeypatch):
+    async def crash(user_id, session_id):
         raise RuntimeError("history table unreachable")
 
     monkeypatch.setattr(chat, "load_chat_history", crash)
-    with client.websocket_connect("/ws/chat?token=good") as ws:
-        assert ws.receive_text() == "Could not load this chat. Please refresh and try again."
-        assert ws.receive_text() == "__DONE__"
+    with client.websocket_connect("/ws/chat") as ws:
+        ws.send_json({"type": "auth", "token": "good"})
+        assert ws.receive_json()["text"] == "Could not load this chat. Please refresh and try again."
+
+
+def test_daily_limit_stops_before_any_llm_call(client, monkeypatch):
+    async def over_budget(user_id, limit):
+        return False
+
+    monkeypatch.setattr(chat, "use_daily_message", over_budget)
+    monkeypatch.setattr(chat, "get_rag_context_for_chat", _crash)
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "hello"})
+    assert conn.receive_json()["text"].startswith("You've reached today's limit")
+    ws.__exit__(None, None, None)
+
+
+def test_own_openai_key_skips_the_daily_limit(client, monkeypatch):
+    async def own_key(user_id):
+        return "sk-their-own", None
+
+    async def budget_must_not_be_checked(user_id, limit):
+        raise AssertionError("budget checked for a user with their own key")
+
+    monkeypatch.setattr(chat, "get_user_openai_settings", own_key)
+    monkeypatch.setattr(chat, "use_daily_message", budget_must_not_be_checked)
+    monkeypatch.setattr(chat, "get_rag_context_for_chat", _crash)
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "hello"})
+    assert conn.receive_json()["text"] == SORRY  # got past the budget to the (crashing) LLM step
+    ws.__exit__(None, None, None)
+
+
+async def _slow_rag(question):
+    await asyncio.sleep(30)  # a reply still being worked on
+    return "", []
+
+
+def test_stop_cancels_the_running_reply(client, monkeypatch):
+    monkeypatch.setattr(chat, "get_rag_context_for_chat", _slow_rag)
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "hello"})
+    conn.send_json({"type": "stop"})
+    assert conn.receive_json() == {"type": "done", "stopped": True}
+    ws.__exit__(None, None, None)
+
+
+def test_second_message_while_answering_is_busy(client, monkeypatch):
+    monkeypatch.setattr(chat, "get_rag_context_for_chat", _slow_rag)
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "first"})
+    conn.send_json({"type": "message", "text": "second"})
+    assert conn.receive_json()["code"] == "busy"
+    conn.send_json({"type": "stop"})
+    assert conn.receive_json()["stopped"] is True
+    ws.__exit__(None, None, None)
+
+
+def test_two_users_chatting_at_once_get_their_own_replies(client):
+    ws_a, a = _signed_in(client, "good-a")
+    ws_b, b = _signed_in(client, "good-b")
+    a.send_json({"type": "message", "text": "from A"})
+    b.send_json({"type": "message", "text": "from B"})
+    assert _reply(b)[0] == "echo: from B"
+    assert _reply(a)[0] == "echo: from A"
+    ws_a.__exit__(None, None, None)
+    ws_b.__exit__(None, None, None)
+
+
+def test_red_flag_message_opens_with_the_urgent_notice(client):
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "I suddenly have really bad pain in one testicle"})
+    first = conn.receive_json()
+    assert first["type"] == "delta" and "testicular torsion" in first["text"]
+    text, end = _reply(conn)
+    assert end["type"] == "done" and text.startswith("echo:")  # the model's reply follows the notice
+    ws.__exit__(None, None, None)

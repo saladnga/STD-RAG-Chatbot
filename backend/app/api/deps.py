@@ -36,8 +36,13 @@ def _verify_user_token(token: str) -> Optional[Dict]:
         return None  # not a (valid) Firebase token
     # Anyone can sign up with any address, so an unverified email must not count -
     # otherwise a stranger could register an ADMIN_EMAILS address and pass the admin check.
-    email = claims.get("email") if claims.get("email_verified") else None
-    return {"id": claims["uid"], "email": email}
+    verified = bool(claims.get("email_verified"))
+    return {
+        "id": claims["uid"],
+        "email": claims.get("email") if verified else None,
+        "email_verified": verified,
+        "auth_time": claims.get("auth_time", 0),  # when the password was last entered (Unix seconds)
+    }
 
 
 async def verify_user_token(token: str) -> Optional[Dict]:
@@ -60,6 +65,11 @@ def enforce(limit: str, endpoint: str, user_id: str) -> None:
     """Per-user limit for logged-in endpoints. Raises 429 when exceeded."""
     if not limiter.limiter.hit(limits.parse(limit), endpoint, user_id):
         raise HTTPException(status_code=429, detail="Too many requests. Please wait a moment.")
+
+
+DAILY_LIMIT_NOTICE = (
+    f"You've reached today's limit of {settings.daily_message_limit} messages. It resets at midnight UTC."
+)
 
 
 # --- Admin check ---
@@ -96,6 +106,10 @@ def require_admin_auth(
         user = await verify_user_token(credentials.credentials)
         if not user:
             raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+        # Unverified accounts can sign up with any address, so they don't get endpoints that spend OpenAI money.
+        if not user["email_verified"]:
+            raise HTTPException(status_code=403, detail="Please verify your email first.")
 
         if allowed_emails and (user.get("email") or "").lower() not in allowed_emails:
             raise HTTPException(
