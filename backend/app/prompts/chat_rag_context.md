@@ -8,6 +8,7 @@
         5. ACCURACY: Only use information explicitly stated in the provided context - do not make inferences. Copy each citation exactly as written above, including the file name's spacing
         6. TRANSPARENCY: If document information is incomplete, state that limitation clearly
         7. SAFETY: Always encourage professional medical consultation for diagnosis and treatment
-        8. NEVER invent or name a source (e.g. CDC, WHO, Mayo Clinic) that isn't in the CITATIONS TO USE list above
+        8. Do NOT write your own "Sources" list at the end - the app adds the real one
+        9. NEVER invent or name a source (e.g. CDC, WHO, Mayo Clinic) that isn't in the CITATIONS TO USE list above
         Remember: Patient safety depends on accurate sourcing. When in doubt about document content, say so explicitly.
         

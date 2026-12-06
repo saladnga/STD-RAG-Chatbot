@@ -247,3 +247,12 @@ def test_red_flag_message_opens_with_the_urgent_notice(client):
     text, end = _reply(conn)
     assert end["type"] == "done" and text.startswith("echo:")  # the model's reply follows the notice
     ws.__exit__(None, None, None)
+
+
+def test_earlier_sources_footer_is_not_sent_back_to_the_model():
+    history = [
+        {"role": "user", "content": "how is chlamydia treated?"},
+        {"role": "assistant", "content": "With antibiotics.\n\n**Sources:**\n1. guide.pdf, p. 3"},
+    ]
+    assert chat._for_model(history)[1]["content"] == "With antibiotics."
+    assert history[1]["content"].endswith("p. 3")  # the saved reply is unchanged

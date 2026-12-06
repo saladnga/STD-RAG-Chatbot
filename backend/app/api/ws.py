@@ -28,6 +28,7 @@ from api.profile import DEFAULT_CUSTOM_MODEL, ALLOWED_CUSTOM_MODELS
 from triage.model import load_feature_spec
 from chat.safety import urgent_notice, urgent_system_message
 from chat.analysis import (
+    SOURCES_HEADING,
     sources_list,
     build_system_prompt,
     build_rag_system_message,
@@ -56,6 +57,15 @@ AUTH_TIMEOUT_S = 10  # the browser sends its auth frame right after connecting
 SORRY = "Sorry, something went wrong on our side. Please try again."
 # Keepalive: uvicorn sends WebSocket protocol pings every 20s (browsers answer on their own),
 # so a slow reply never leaves the connection silent long enough for a proxy to drop it.
+
+
+def _for_model(history: list) -> list:
+    """The history as the model should see it: earlier replies without the app's Sources
+    footer (users still see it). Otherwise the model copies the footer into its own reply."""
+    return [
+        {**m, "content": m["content"].split(SOURCES_HEADING)[0].rstrip()} if m["role"] == "assistant" else m
+        for m in history
+    ]
 
 
 async def _send(websocket: WebSocket, frame: BaseModel):
@@ -107,7 +117,7 @@ async def _process_user_message(
     rag_context, rag_sources_for_chat = await get_rag_context_for_chat(message_content)
 
     # Add system context if we have RAG information
-    enhanced_messages = messages["messages"].copy()
+    enhanced_messages = _for_model(messages["messages"])
     if rag_context:
         enhanced_messages.insert(-1, {"role": "system", "content": build_rag_system_message(rag_context)})
 
@@ -259,7 +269,7 @@ async def _process_user_message(
         # Stream empathetic final analysis message
         final_res = await chat_client.chat.completions.create(
             model=chat_model,
-            messages=messages["messages"],
+            messages=_for_model(messages["messages"]),
             temperature=0.7,
             stream=True,
         )

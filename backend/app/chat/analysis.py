@@ -87,6 +87,9 @@ def _document_context(chunks: list) -> str:
     )
 
 
+SOURCES_HEADING = "\n\n**Sources:**\n"
+
+
 def sources_list(chunks: list) -> str:
     """The backend-built "Sources" footer: one line per file, with the pages used, top 3 files."""
     pages: Dict[str, list] = {}
@@ -98,7 +101,7 @@ def sources_list(chunks: list) -> str:
         f"{i}. {name}" + (f", p. {', '.join(map(str, sorted(p)))}" if p else "")
         for i, (name, p) in enumerate(list(pages.items())[:3], 1)
     ]
-    return "\n\n**Sources:**\n" + "\n".join(lines) if lines else ""
+    return SOURCES_HEADING + "\n".join(lines) if lines else ""
 
 
 async def get_rag_context_for_chat(message_content: str) -> Tuple[str, list]:
