@@ -8,6 +8,7 @@ import {
 } from "@ant-design/icons";
 import { useSessions } from "../hooks/useSessions";
 import { useNotify } from "../lib/notify";
+import { dateGroup } from "../lib/chat";
 
 const LONG_PRESS_MS = 500;
 
@@ -30,6 +31,9 @@ export function SessionSidebar({
   // Which session's edit/delete buttons a long-press pinned open - hover does this on desktop, but touchscreens have no hover.
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const longPressTimer = useRef<number | null>(null);
+  const [query, setQuery] = useState("");
+  // ponytail: searches titles only (already loaded); message search needs a backend query.
+  const shown = sessions.filter((s) => s.title.toLowerCase().includes(query.trim().toLowerCase()));
 
   const commitRename = () => {
     if (editingSession) renameSession(editingSession, newTitle);
@@ -84,11 +88,19 @@ export function SessionSidebar({
       <div className="p-4 pb-0">
         <button
           onClick={onNewSession}
-          className="w-full border bg-white text-troy-red py-3 px-4 font-medium font-mono transition-all duration-200 transform flex items-center justify-center gap-2 hover:opacity-90"
+          className="w-full bg-troy-red text-white rounded-sm py-3 px-4 text-sm font-medium uppercase tracking-[0.1em] transition-colors hover:bg-troy-dark flex items-center justify-center gap-2"
         >
           <PlusOutlined />
           NEW CHAT
         </button>
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search chats"
+          aria-label="Search chats"
+          className="mt-3 w-full rounded-sm border border-troy-line bg-troy-clinic px-3 py-2 text-sm text-troy-ink placeholder:text-troy-ink/40 focus:border-troy-red focus:outline-none"
+        />
       </div>
 
       {/* Sessions List */}
@@ -102,6 +114,8 @@ export function SessionSidebar({
               </div>
             ))}
           </div>
+        ) : sessions.length > 0 && shown.length === 0 ? (
+          <p className="text-sm text-troy-ink/60 text-center py-8">No chats match "{query}"</p>
         ) : sessions.length === 0 ? (
           <div className="text-center py-8">
             <div className="w-12 h-12 bg-troy-surface rounded-full flex items-center justify-center mx-auto mb-3"></div>
@@ -112,11 +126,16 @@ export function SessionSidebar({
           </div>
         ) : (
           <div className="space-y-2">
-            {sessions.map((session) => {
+            {shown.map((session, i) => {
+              const group = dateGroup(session.updated_at);
+              const groupStarts = i === 0 || dateGroup(shown[i - 1].updated_at) !== group;
               const actionsVisible = activeSessionId === session.id;
               return (
+                <div key={session.id}>
+                {groupStarts && (
+                  <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-troy-ink/50 pt-3 pb-1 px-1">{group}</p>
+                )}
                 <div
-                  key={session.id}
                   className="group relative"
                   onTouchStart={() => startLongPress(session.id)}
                   onTouchEnd={cancelLongPress}
@@ -136,10 +155,10 @@ export function SessionSidebar({
                       />
                     </div>
                   ) : (
-                    <div className="flex items-center hover:opacity-90">
+                    <div className="flex items-center">
                       <button
                         onClick={() => handleSelect(session.id)}
-                        className="flex-1 text-left p-3 hover:bg-troy-surface hover:shadow-sm rounded-lg transition-all duration-200 group"
+                        className={`flex-1 text-left p-3 rounded-sm transition-colors group ${actionsVisible ? "bg-troy-line" : "hover:bg-troy-line/60"}`}
                       >
                         <div className="flex items-start justify-between">
                           <div className="flex-1 min-w-0">
@@ -189,7 +208,7 @@ export function SessionSidebar({
                         >
                           <button
                             disabled={deletingId === session.id}
-                            className="p-1.5 text-troy-ink/40 hover:text-red-400 hover:bg-red-950/40 rounded-md transition-colors disabled:opacity-30"
+                            className="p-1.5 text-troy-ink/40 hover:text-troy-red hover:bg-troy-red/10 rounded-md transition-colors disabled:opacity-30"
                             title="Delete conversation"
                           >
                             <DeleteOutlined />
@@ -198,6 +217,7 @@ export function SessionSidebar({
                       </div>
                     </div>
                   )}
+                </div>
                 </div>
               );
             })}

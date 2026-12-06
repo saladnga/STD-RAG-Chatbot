@@ -144,7 +144,7 @@ export default function ChatLayout() {
           <button
             onClick={toggleSidebar}
             aria-label="Open sidebar"
-            className="p-2 rounded-lg text-troy-ink/70 hover:bg-troy-surface transition-colors text-xl"
+            className="p-2 rounded-lg text-troy-ink/70 hover:bg-troy-line transition-colors text-xl"
           >
             <MenuOutlined />
           </button>
@@ -176,7 +176,7 @@ export default function ChatLayout() {
 
             <button
               onClick={handleNewSession}
-              className="bg-troy-red hover:bg-troy-dark text-white px-6 py-3 font-mono hover:shadow-lg transition-all duration-200"
+              className="bg-troy-red hover:bg-troy-dark text-white px-6 py-3 font-mono transition-colors"
             >
               New Chat
             </button>

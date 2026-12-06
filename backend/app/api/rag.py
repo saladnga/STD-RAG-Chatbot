@@ -4,7 +4,9 @@ Provides endpoints for uploading PDFs and asking questions with RAG.
 """
 import os
 import hashlib
+from pathlib import Path
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 import logging
@@ -23,6 +25,19 @@ router = APIRouter(prefix="/rag", tags=["rag"])
 verify_upload_auth = require_admin_auth(
     ALLOW_UNAUTHENTICATED_RAG_UPLOAD, allowed_emails=ADMIN_EMAILS
 )
+
+
+PDF_DIR = Path(__file__).parents[1] / "data" / "pdf"
+
+
+@router.get("/pdf/{name}")
+async def get_pdf(name: str):
+    """A source document, opened from a reply's source chip. Public: they are published medical
+    documents. `name` is the stored (safe_name) form; only files in data/pdf can match."""
+    for path in PDF_DIR.glob("*.pdf"):
+        if safe_name(path.name) == name:
+            return FileResponse(path, media_type="application/pdf", content_disposition_type="inline")
+    raise HTTPException(status_code=404, detail="No such document")
 
 
 class QuestionRequest(BaseModel):

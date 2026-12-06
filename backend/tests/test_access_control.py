@@ -22,3 +22,17 @@ def test_rate_limit_key_ignores_spoofed_ip():
 
 def test_rate_limit_key_without_proxy():
     assert client_ip(_request({})) == "10.0.0.1"
+
+def test_feedback_requires_login():
+    body = {"session_id": "s", "rating": "down", "question": "q", "answer": "a"}
+    assert client.post("/ws/feedback", json=body).status_code == 401
+
+
+def test_pdf_serves_only_the_source_documents():
+    name = "SEXUALLY TRANSMITTED INFECTIONS - How to recognize and prevent them.pdf"
+    ok = client.get(f"/rag/pdf/{name}")
+    assert ok.status_code == 200 and ok.headers["content-type"] == "application/pdf"
+    # A colon is stripped from stored names; the chip's name still finds the file on disk.
+    assert client.get("/rag/pdf/STI 101 An Overview of  Sexually Transmitted Infections.pdf").status_code == 200
+    for bad in ["..%2Fconfig.py", "../../main.py", "nope.pdf"]:
+        assert client.get(f"/rag/pdf/{bad}").status_code == 404

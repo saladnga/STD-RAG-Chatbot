@@ -1,99 +1,63 @@
 import { Link } from "react-router-dom";
-import {
-  LockOutlined,
-  ThunderboltOutlined,
-  HourglassOutlined,
-  WarningOutlined,
-} from "@ant-design/icons";
 import hero from "../assets/hero.webp";
 
 const FEATURES = [
-  {
-    icon: <ThunderboltOutlined />,
-    title: "AI-powered",
-    description: "Trained on clinical symptom patterns.",
-  },
-  {
-    icon: <LockOutlined />,
-    title: "Confidential",
-    description: "Your conversations stay private, always.",
-  },
-  {
-    icon: <HourglassOutlined />,
-    title: "24/7 available",
-    description: "No appointment needed.",
-  },
+  { title: "Confidential", description: "Your conversations stay private. Download or delete them any time." },
+  { title: "Sourced", description: "Answers come from CDC and clinical documents, with the page cited." },
+  { title: "24/7", description: "No appointment, no waiting room." },
 ];
+
+const BUTTON = "px-5 py-3 rounded-sm text-sm font-medium uppercase tracking-[0.1em] transition-colors";
 
 export default function Homepage() {
   return (
-    <div className="flex flex-col min-h-[calc(100vh-4rem)] bg-troy-clinic">
-      {/* Hero */}
-      <section className="flex-1 grid lg:grid-cols-2">
-        <div className="bg-troy-surface text-white px-6 sm:px-12 lg:px-16 flex flex-col justify-center">
-          <h1 className="font-display font-bold text-5xl sm:text-7xl leading-[1.05] mb-4 [text-wrap:balance] text-troy-red">
-            Ask what you'd never say out loud.
-          </h1>
-          <p className="text-white text-2xl mb-4">
-            Private, AI-guided health answers for Troy University students - no
-            waiting room, no judgment.
-          </p>
+    <div className="min-h-[calc(100vh-4rem)] grid lg:grid-cols-2">
+      <section className="px-6 sm:px-12 lg:px-16 py-16 flex flex-col justify-center">
+        <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-troy-ink/60 mb-6">
+          Sexual health answers · Troy University students
+        </p>
+        <h1 className="font-display font-light text-6xl sm:text-8xl leading-[0.95] tracking-[-0.03em] text-troy-ink [text-wrap:balance]">
+          Ask what you'd never say <span className="text-troy-red">out loud.</span>
+        </h1>
+        <p className="text-troy-ink/70 text-lg mt-6 max-w-lg">
+          Private, AI-guided answers about STIs, symptoms and testing. No waiting room, no judgment.
+        </p>
 
-          <section className="py-6">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 max-w-5xl">
-              {FEATURES.map((feature) => (
-                <div key={feature.title} className="flex items-start gap-3">
-                  <span className="text-troy-red text-2xl mt-0.5">
-                    {feature.icon}
-                  </span>
-                  <div>
-                    <h3 className="font-semibold text-troy-ink text-xl">
-                      {feature.title}
-                    </h3>
-                    <p className="text-md text-troy-ink/70">
-                      {feature.description}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <div className="flex flex-wrap gap-10 mt-6">
-            <Link
-              to="/login"
-              className="bg-white text-troy-red font-semibold px-6 py-3 hover:bg-troy-white/90 transition-colors font-mono"
-            >
-              Start a conversation
-            </Link>
-            <Link
-              to="/signup"
-              className="bg-white text-troy-red font-semibold px-6 py-3 hover:bg-troy-white/90 transition-colors font-mono"
-            >
-              Create account
-            </Link>
-          </div>
-
-          <div className="max-w-5xl mt-10 p-3 rounded-xl">
-            <p className="text-md text-yellow-200">
-              <span className="font-semibold">
-                <WarningOutlined /> Note:
-              </span>{" "}
-              This AI assistant provides general guidance only. Always consult a
-              healthcare professional for medical advice.
-            </p>
-          </div>
+        <div className="flex flex-wrap gap-2 mt-8">
+          <Link to="/login" className={`${BUTTON} bg-troy-red text-white hover:bg-troy-dark hover:text-white`}>
+            Start a conversation →
+          </Link>
+          <Link to="/signup" className={`${BUTTON} bg-troy-surface text-troy-ink hover:bg-troy-line hover:text-troy-ink`}>
+            Create account
+          </Link>
         </div>
 
-        {/* Hero image - fills the column height, cropped rather than stretched */}
-        <div className="hidden lg:block h-full">
+        <div className="grid sm:grid-cols-3 gap-6 mt-14 pt-6 border-t border-troy-line max-w-2xl">
+          {FEATURES.map((f, i) => (
+            <div key={f.title}>
+              <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-troy-red">
+                {String(i + 1).padStart(2, "0")} — {f.title}
+              </p>
+              <p className="text-sm text-troy-ink/70 mt-2">{f.description}</p>
+            </div>
+          ))}
+        </div>
+
+        <p className="text-xs text-troy-ink/50 mt-10 max-w-lg border-l-2 border-troy-red pl-3">
+          General guidance only, not a diagnosis. Always consult a healthcare professional for medical advice.
+        </p>
+      </section>
+
+      {/* Photo as a red duotone, framed like a print */}
+      <div className="hidden lg:block p-4 pl-0">
+        <div className="h-full overflow-hidden rounded-sm bg-troy-red">
           <img
             src={hero}
-            alt="Student using Troy HealthLink on a laptop"
-            className="w-full h-full object-cover grayscale"
+            alt="Troy students on game day"
+            className="w-full h-full object-cover grayscale contrast-125 mix-blend-screen"
           />
         </div>
-      </section>
+      </div>
     </div>
   );
 }

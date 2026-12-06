@@ -1,7 +1,7 @@
 export default function FormError({ message }: { message: string }) {
   if (!message) return null;
   return (
-    <p className="text-red-400 text-sm text-center mb-4 bg-red-950/40 p-2 rounded">
+    <p className="text-troy-red text-sm text-center mb-4 bg-troy-red/10 p-2 rounded-sm">
       {message}
     </p>
   );
