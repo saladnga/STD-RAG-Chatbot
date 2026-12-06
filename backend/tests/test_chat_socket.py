@@ -4,6 +4,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import httpx
+import openai
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -388,4 +390,54 @@ def test_no_symptoms_gets_test_advice_and_no_risk_card(client, monkeypatch):
     cards = []
     text, end = _reply(conn, cards)
     assert text == NO_SYMPTOMS_REPLY and end["type"] == "done" and cards == []
+    ws.__exit__(None, None, None)
+
+
+class FlakyLLM(EchoLLM):
+    """OpenAI on a bad day: times out before answering, then drops mid-reply, then recovers."""
+
+    def __init__(self):
+        super().__init__()
+        self.failures = ["timeout", "dropped"]
+
+    async def create(self, messages, **kwargs):
+        failure = self.failures.pop(0) if self.failures else None
+        if failure == "timeout":
+            raise openai.APITimeoutError(request=httpx.Request("POST", "https://api.openai.com"))
+        if failure == "dropped":
+
+            async def stream():
+                yield _chunk("Chlamydia is")
+                raise openai.APIConnectionError(request=httpx.Request("POST", "https://api.openai.com"))
+
+            return stream()
+        return await super().create(messages, **kwargs)
+
+
+def test_openai_failures_end_cleanly_and_the_next_message_works(client, monkeypatch):
+    saved = []
+
+    async def record(session_id, user_id, role, content, **kwargs):
+        saved.append((role, content))
+
+    monkeypatch.setattr(chat, "openai_client", FlakyLLM())
+    monkeypatch.setattr(chat, "save_message", record)
+    ws, conn = _signed_in(client)
+
+    # 1. Timeout before the first word: one apology, the reply ends.
+    conn.send_json({"type": "message", "text": "hello"})
+    assert conn.receive_json() == {"type": "notice", "text": SORRY}
+
+    # 2. Connection drops mid-reply: the user saw the start, then the apology ends it.
+    conn.send_json({"type": "message", "text": "what is chlamydia"})
+    text, end = _reply(conn)
+    assert text == "Chlamydia is" and end == {"type": "notice", "text": SORRY}
+
+    # 3. Same socket, OpenAI is back: a normal reply.
+    conn.send_json({"type": "message", "text": "still there?"})
+    text, end = _reply(conn)
+    assert text == "echo: still there?" and end["type"] == "done"
+
+    # Only the finished answer is saved: no half replies, no apologies in the history.
+    assert [c for r, c in saved if r == "assistant"] == ["echo: still there?"]
     ws.__exit__(None, None, None)
