@@ -12,7 +12,7 @@ import pandas as pd
 from triage.knowledge_base import STD_KNOWLEDGE
 from retrieval.retriever import build_grounded_context, retrieve_relevant_chunks
 from retrieval.templates import format_citation
-from triage.model import process_text_to_feature
+from triage.extract import features_from_report
 from prompts import load as load_prompt
 
 logger = logging.getLogger(__name__)
@@ -87,6 +87,9 @@ def _document_context(chunks: list) -> str:
     )
 
 
+SOURCES_HEADING = "\n\n**Sources:**\n"
+
+
 def sources_list(chunks: list) -> str:
     """The backend-built "Sources" footer: one line per file, with the pages used, top 3 files."""
     pages: Dict[str, list] = {}
@@ -98,7 +101,7 @@ def sources_list(chunks: list) -> str:
         f"{i}. {name}" + (f", p. {', '.join(map(str, sorted(p)))}" if p else "")
         for i, (name, p) in enumerate(list(pages.items())[:3], 1)
     ]
-    return "\n\n**Sources:**\n" + "\n".join(lines) if lines else ""
+    return SOURCES_HEADING + "\n".join(lines) if lines else ""
 
 
 async def get_rag_context_for_chat(message_content: str) -> Tuple[str, list]:
@@ -119,13 +122,13 @@ async def get_rag_context_for_chat(message_content: str) -> Tuple[str, list]:
 
 
 async def run_ml_prediction(
-    symptom_text: str,
+    report: Dict[str, str],
     model,
     label_encoder,
     feature_columns
 ) -> Tuple[str, float, Dict]:
-    """Run XGBoost prediction on extracted symptom features."""
-    feature_dict = process_text_to_feature(symptom_text, feature_columns)
+    """Run the XGBoost prediction on the symptoms the model reported through assess_risk."""
+    feature_dict = features_from_report(report, feature_columns)
     feature_df = pd.DataFrame([feature_dict], columns=feature_columns)
     prediction_probability = await asyncio.to_thread(model.predict_proba, feature_df)
     prediction_class = await asyncio.to_thread(model.predict, feature_df)

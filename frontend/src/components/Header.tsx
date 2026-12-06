@@ -1,23 +1,22 @@
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { MenuOutlined, CloseOutlined } from "@ant-design/icons";
-import logo from "../assets/logo.png";
 import { clearAuth, getUser } from "../lib/storage";
 import { useNotify } from "../lib/notify";
 
 const HIDDEN_NAV_PATHS = ["/", "/login", "/signup"];
 
-// Desktop: small pill-style links sitting inside the red header bar.
+// Desktop: condensed uppercase links with wide tracking, one solid red call to action.
 const navLinkClass =
-  "text-troy-red text-lg px-1 font-mono border bg-troy-ink hover:opacity-90";
+  "text-troy-ink/70 hover:text-troy-red text-sm font-medium uppercase tracking-[0.1em] transition-colors";
 const ctaLinkClass =
-  "bg-troy-red text-white hover:bg-troy-dark transition-colors text-sm font-semibold px-4 py-2 rounded-lg";
+  "bg-troy-red text-white hover:bg-troy-dark hover:text-white transition-colors text-sm font-medium uppercase tracking-[0.1em] px-4 py-2 rounded-sm";
 
 // Mobile: full-width rows, own sizing/coloring - the desktop pill classes above read as tiny cramped chips at this size.
 const mobileLinkClass =
-  "block w-full text-center py-4 text-xl font-mono text-troy-ink hover:bg-troy-line rounded-lg transition-colors";
+  "block w-full text-center py-4 text-lg uppercase tracking-[0.1em] text-troy-ink hover:bg-troy-surface hover:text-troy-ink rounded-sm transition-colors";
 const mobileCtaLinkClass =
-  "block w-full text-center py-4 text-xl font-mono font-semibold bg-troy-red text-white hover:bg-troy-dark rounded-lg transition-colors";
+  "block w-full text-center py-4 text-lg uppercase tracking-[0.1em] bg-troy-red text-white hover:bg-troy-dark hover:text-white rounded-sm transition-colors";
 
 export default function Header() {
   const navigate = useNavigate();
@@ -91,18 +90,16 @@ export default function Header() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 bg-troy-red backdrop-blur border-b border-troy-line px-4">
+      <header className="sticky top-0 z-40 bg-troy-clinic/90 backdrop-blur border-b border-troy-line px-4 sm:px-8">
         <div className="max-w-full mx-auto">
           <div className="flex justify-between items-center h-16">
             <div
               onClick={handleLogoClick}
               className="flex items-center gap-3 cursor-pointer hover:opacity-90 transition-opacity"
             >
-              <img
-                src={logo}
-                alt="Troy HealthBot logo"
-                className="h-8 w-auto sm:h-12"
-              />
+              <span className="font-display font-light text-3xl tracking-tight text-troy-red leading-none">
+                Troy HealthBot
+              </span>
             </div>
 
             {/* Desktop Navigation */}
@@ -127,7 +124,7 @@ export default function Header() {
       {/* Mobile Navigation Menu*/}
       {!isHiddenNavPage && (
         <div
-          className={`md:hidden fixed inset-x-0 top-16 bottom-0 bg-troy-surface z-30 ${
+          className={`md:hidden fixed inset-x-0 top-16 bottom-0 bg-troy-clinic z-30 ${
             isMobileMenuOpen ? "block" : "hidden"
           }`}
         >

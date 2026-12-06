@@ -2,8 +2,8 @@
 Every message the chat WebSocket carries, as JSON with a "type" field.
 frontend/src/lib/frames.ts mirrors these by hand; tests/test_frames.py fails if the two drift apart.
 
-Browser -> server:  auth (must be first) · message · stop
-Server -> browser:  session · delta · done · notice · error
+Browser -> server:  auth (must be first) · message · stop · retry
+Server -> browser:  session · delta · assessment · done · notice · error
 """
 
 from typing import Annotated, Literal, Union
@@ -27,7 +27,12 @@ class Stop(BaseModel):
     type: Literal["stop"]  # cancel the reply that is streaming now
 
 
-ClientFrame = Annotated[Union[Auth, Message, Stop], Field(discriminator="type")]
+class Retry(BaseModel):
+    type: Literal["retry"]  # drop the last question and its answer, then ask again
+    text: str | None = None  # the edited question; None regenerates the same one
+
+
+ClientFrame = Annotated[Union[Auth, Message, Stop, Retry], Field(discriminator="type")]
 client_frame = TypeAdapter(ClientFrame)
 
 
@@ -41,6 +46,12 @@ class Session(BaseModel):
 class Delta(BaseModel):
     type: Literal["delta"] = "delta"
     text: str  # the next piece of the assistant's reply
+
+
+class Assessment(BaseModel):
+    type: Literal["assessment"] = "assessment"
+    condition: str  # the ML model's most likely condition
+    confidence: float  # percent, 0-100
 
 
 class Done(BaseModel):
@@ -59,4 +70,4 @@ class Error(BaseModel):
     message: str
 
 
-ServerFrame = Union[Session, Delta, Done, Notice, Error]
+ServerFrame = Union[Session, Delta, Assessment, Done, Notice, Error]

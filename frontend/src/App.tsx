@@ -1,6 +1,6 @@
 import { Suspense, lazy } from "react";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
-import { ConfigProvider, App as AntApp, theme, Spin } from "antd";
+import { ConfigProvider, App as AntApp, Spin } from "antd";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 
@@ -17,18 +17,22 @@ function App() {
   return (
     <ConfigProvider
       theme={{
-        algorithm: theme.darkAlgorithm,
         token: {
-          colorPrimary: "#9b2428",
-          colorBgContainer: "#1F221C",
-          colorBgElevated: "#1F221C",
-          colorBorder: "#35392F",
-          colorText: "#F1EFEA",
-          colorLink: "#9b2428",
-          colorLinkHover: "#9b2428",
-          colorLinkActive: "#7a1d20",
-          borderRadius: 10,
-          fontFamily: "'Source Sans 3', sans-serif",
+          colorPrimary: "#c8102e",
+          colorPrimaryHover: "#a00d25", // darker on hover, like the Tailwind buttons
+          colorPrimaryActive: "#a00d25",
+          controlItemBgHover: "#ece8e1", // dropdown option hover = troy-surface, not grey
+          controlItemBgActive: "#dcd6cc", // selected option = troy-line, not pink
+          colorBgContainer: "#ffffff",
+          colorBgElevated: "#ffffff",
+          colorBgLayout: "#f5f3ee",
+          colorBorder: "#dcd6cc",
+          colorText: "#1c1917",
+          colorLink: "#c8102e",
+          colorLinkHover: "#a00d25",
+          colorLinkActive: "#a00d25",
+          borderRadius: 2,
+          fontFamily: "'Mona Sans Variable', system-ui, sans-serif",
         },
       }}
     >

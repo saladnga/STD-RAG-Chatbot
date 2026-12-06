@@ -24,15 +24,6 @@ import urllib.request
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "app"))
 
-SAMPLE_SYMPTOMS = [
-    "yellow discharge, burning during urination",
-    "painful sores, fever, swollen lymph nodes",
-    "itching, thin discharge, fishy odor",
-    "pelvic pain, spotting between periods",
-    "no odor, mild discomfort, discharge for a few days",
-    "sore throat, fatigue, swollen glands",
-]
-
 SAMPLE_RAG_QUESTIONS = [
     "What are the symptoms of chlamydia?",
     "How is gonorrhea treated?",
@@ -58,7 +49,7 @@ def _stats(label: str, times_ms: list, failures: int, total: int):
 
 def benchmark_model_inference(n: int):
     """Raw model.predict_proba speed - no network, no server needed."""
-    from triage.model import load_model, process_text_to_feature
+    from triage.model import load_model
 
     model, label_encoder, feature_columns = load_model()
     if model is None:
@@ -67,10 +58,8 @@ def benchmark_model_inference(n: int):
 
     import pandas as pd
 
-    rows = [
-        process_text_to_feature(SAMPLE_SYMPTOMS[i % len(SAMPLE_SYMPTOMS)], feature_columns)
-        for i in range(n)
-    ]
+    # Speed doesn't depend on which symptoms are set; vary them anyway so no row is cached.
+    rows = [{col: int((i + j) % 3 == 0) for j, col in enumerate(feature_columns)} for i in range(n)]
     df = pd.DataFrame(rows, columns=feature_columns)
 
     # Warm up once (first call pays a one-off setup cost that isn't representative)

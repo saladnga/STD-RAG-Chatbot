@@ -17,7 +17,6 @@ evals/
 test_*.py
 reingest_pdfs.py
 requirements-dev.txt
-app/triage/synthetic_data.csv
 app/triage/training_report.json
 app/data/chroma/
-app/data/pdf/
+# app/data/pdf/ ships: the source chips open these PDFs (~16 MB)

@@ -116,7 +116,7 @@ export default function OpenAIKeySection({
           <button
             onClick={save}
             disabled={!canSave || saving}
-            className="px-6 py-3 text-lg bg-troy-red text-white rounded-xl font-medium hover:shadow-lg transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
+            className="px-6 py-3 text-lg bg-troy-red text-white rounded-sm font-medium hover:bg-troy-dark transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
           >
             {saving ? "Saving..." : "Apply Model Settings"}
           </button>

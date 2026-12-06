@@ -2,10 +2,13 @@
 REST endpoints for managing chat sessions: list, fetch history, rename, delete. Separate from api/ws.py (the WebSocket itself) since these are plain request/response endpoints with nothing streaming or stateful.
 """
 
-from fastapi import APIRouter, HTTPException, Header
+from typing import Dict, Literal
 
-from api.deps import verify_user_token
-from store import load_chat_history, get_user_session, update_session_title, delete_session as delete_session_data
+from fastapi import APIRouter, Depends, HTTPException, Header
+from pydantic import BaseModel, Field
+
+from api.deps import require_user, verify_user_token
+from store import load_chat_history, get_user_session, save_feedback, update_session_title, delete_session as delete_session_data
 import logging
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,19 @@ async def list_sessions(user_id: str, authorization: str = Header(...)):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     return await get_user_session(user_id)
+
+
+class Feedback(BaseModel):
+    session_id: str = Field(max_length=100)
+    rating: Literal["up", "down"]
+    question: str = Field(max_length=2000)
+    answer: str = Field(max_length=20000)
+
+
+@router.post("/feedback", status_code=204)
+async def post_feedback(feedback: Feedback, user: Dict = Depends(require_user)):
+    """Thumbs up/down on a reply, saved under the user so export and delete cover it."""
+    await save_feedback(user["id"], feedback.model_dump())
 
 
 @router.get("/chat-history")

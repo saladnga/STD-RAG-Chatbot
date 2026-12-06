@@ -17,7 +17,7 @@ def _ts_frames(union_name: str) -> dict[str, set[str]]:
     body = union.group(1) or union.group(2)
     result = {}
     for members in re.findall(r"\{([^}]*)\}", body):
-        fields = dict(re.findall(r"(\w+):\s*([^;]+)", members))
+        fields = dict(re.findall(r"(\w+)\??:\s*([^;]+)", members))  # `text?:` is an optional field
         result[fields["type"].strip().strip('"')] = set(fields)
     return result
 

@@ -3,10 +3,17 @@ import { API_URL, apiFetch } from "../lib/api";
 import { clearAuth, getToken, getUser } from "../lib/storage";
 import type { ClientFrame, ServerFrame } from "../lib/frames";
 
+export interface Assessment {
+  condition: string;
+  confidence: number; // percent
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   timestamp: Date;
+  assessment?: Assessment; // the risk card, on symptom-assessment replies
+  rating?: "up" | "down"; // the user's thumbs, this visit only
 }
 
 // Owns the WebSocket connection, reconnect, and streaming-message assembly for one chat session, so ChatWindow only has to render.
@@ -30,6 +37,7 @@ export function useChatSocket({
   const [isReplying, setIsReplying] = useState(false); // from sending a message until its done/notice
   // Separate from reconnectAttempt (a state var that only exists to trigger a reopen) - resetting a ref on connect doesn't itself force a reopen.
   const backoffCountRef = useRef(0);
+  const assessmentRef = useRef<Assessment | null>(null); // arrives before the reply it belongs to
 
   const loadChatHistory = async (id: string) => {
     try {
@@ -41,10 +49,11 @@ export function useChatSocket({
         const history = await response.json();
         setMessages(
           history.map(
-            (msg: { role: string; content: string; created_at: string }) => ({
+            (msg: { role: string; content: string; created_at: string; assessment?: Assessment }) => ({
               role: msg.role as "user" | "assistant",
               content: msg.content,
               timestamp: new Date(msg.created_at),
+              assessment: msg.assessment,
             }),
           ),
         );
@@ -112,13 +121,25 @@ export function useChatSocket({
             addAssistantMessage(frame.text);
             endReply();
             return;
-          // busy / bad_frame refer to a message the UI shouldn't have sent; the running reply carries on.
           case "error":
             console.warn(`Chat socket: ${frame.code} - ${frame.message}`);
+            // busy: a reply is still running and will end on its own. Anything else means the server
+            // refused what we just sent (e.g. an older backend that doesn't know "retry"), so no reply is coming.
+            if (frame.code !== "busy") endReply();
             return;
-          case "done":
+          case "assessment":
+            assessmentRef.current = { condition: frame.condition, confidence: frame.confidence };
+            return;
+          case "done": {
+            const assessment = assessmentRef.current;
+            assessmentRef.current = null;
+            if (assessment)
+              setMessages((prev) =>
+                prev.map((m, i) => (i === prev.length - 1 && m.role === "assistant" ? { ...m, assessment } : m)),
+              );
             endReply();
             return;
+          }
           case "delta":
             if (!isStreamingRef.current) {
               isStreamingRef.current = true;
@@ -194,5 +215,32 @@ export function useChatSocket({
 
   const stop = () => send({ type: "stop" });
 
-  return { messages, isConnected, isTyping, isReplying, isLoadingHistory, sendText, stop };
+  // Regenerate (no text) or edit (new text) the last question: the server drops that exchange and answers again.
+  const retry = (text?: string) => {
+    if (!wsRef.current || !isConnected || isReplying) return;
+    setMessages((prev) => {
+      const last = prev.map((m) => m.role).lastIndexOf("user");
+      if (last < 0) return prev;
+      return [...prev.slice(0, last), { role: "user", content: text ?? prev[last].content, timestamp: new Date() }];
+    });
+    send(text ? { type: "retry", text } : { type: "retry" });
+    currentMessageRef.current = "";
+    setIsTyping(true);
+    setIsReplying(true);
+  };
+
+  // Thumbs on reply `index`: saved with the question it answered, for evals/feedback_to_cases.py.
+  const rate = (index: number, rating: "up" | "down") => {
+    const answer = messages[index];
+    const question = messages.slice(0, index).reverse().find((m) => m.role === "user");
+    if (!sessionId || !answer || answer.rating) return;
+    setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, rating } : m)));
+    apiFetch("/ws/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: sessionId, rating, question: question?.content ?? "", answer: answer.content }),
+    }).catch((error) => console.error("Feedback not saved:", error));
+  };
+
+  return { messages, isConnected, isTyping, isReplying, isLoadingHistory, sendText, stop, retry, rate };
 }

@@ -265,7 +265,7 @@ export default function Profile() {
             <button
               onClick={handleSave}
               disabled={!isDirty || saving}
-              className="px-6 py-3 text-lg bg-troy-red text-white rounded-xl font-medium hover:shadow-lg transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none flex items-center justify-center gap-2"
+              className="px-6 py-3 text-lg bg-troy-red text-white rounded-sm font-medium hover:bg-troy-dark transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none flex items-center justify-center gap-2"
             >
               {saving ? "Saving..." : "Save changes"}
             </button>

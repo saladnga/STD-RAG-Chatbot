@@ -44,7 +44,7 @@ Tests: `cd backend && python -m pytest tests/`. The real-Firestore test runs onl
 
 ```bash
 cd backend/app
-python triage/model.py
+python -m triage.train
 ```
 
-Reads `triage/synthetic_data.csv` (made by `scripts/generate_data.py`) and writes `model.joblib`, `feature_spec.json`, `label_encoder.json` and `training_report.json` into `triage/`.
+Draws training rows from the symptom table in `triage/train.py`, compares naive Bayes with XGBoost, and writes `model.joblib`, `feature_spec.json` and `training_report.json` into `triage/`. What the model can and can't do: [MODEL_CARD.md](MODEL_CARD.md).

@@ -7,6 +7,7 @@ query can never reach another user's chats:
     users/{uid}/sessions/{session_id}            one chat
     users/{uid}/sessions/{session_id}/messages/  its messages
     users/{uid}/usage/{YYYY-MM-DD}               messages used that UTC day
+    users/{uid}/feedback/                        thumbs up/down on replies
 """
 
 from datetime import datetime, timezone
@@ -105,14 +106,31 @@ async def load_chat_history(user_id: str, session_id: str, limit: int = 50) -> L
     return [{"id": doc.id, **(doc.to_dict() or {})} async for doc in query.stream()]
 
 
-async def save_message(session_id: str, user_id: str, role: str, content: str) -> None:
+async def save_message(session_id: str, user_id: str, role: str, content: str, assessment: Optional[Dict] = None) -> None:
     now = _now()
     session = _session(user_id, session_id)
-    await session.collection("messages").add({"role": role, "content": content, "created_at": now})
+    data = {"role": role, "content": content, "created_at": now}
+    if assessment:
+        data["assessment"] = assessment  # the risk card: {condition, confidence}
+    await session.collection("messages").add(data)
     await session.update({"updated_at": now})  # keeps the sidebar sorted by latest activity
 
 
-async def get_user_session(user_id: str, limit: int = 10) -> List[Dict]:
+async def delete_last_exchange(user_id: str, session_id: str) -> None:
+    """Deletes the last user message and every reply after it (for regenerate / edit)."""
+    query = _session(user_id, session_id).collection("messages").order_by("created_at", direction=Query.DESCENDING).limit(10)
+    async for doc in query.stream():
+        await doc.reference.delete()
+        if (doc.to_dict() or {}).get("role") == "user":
+            return
+
+
+async def save_feedback(user_id: str, feedback: Dict) -> None:
+    """A thumbs up/down on a reply; evals/feedback_to_cases.py turns the downs into eval cases."""
+    await _user(user_id).collection("feedback").add({**feedback, "created_at": _now()})
+
+
+async def get_user_session(user_id: str, limit: int = 100) -> List[Dict]:
     query = (
         _user(user_id).collection("sessions")
         .order_by("updated_at", direction=Query.DESCENDING)
