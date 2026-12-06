@@ -60,6 +60,7 @@ def test_baseline_always_passes_its_own_thresholds():
     for suite, limits in initial_thresholds(suites).items():
         for metric, limit in limits.items():
             value = suites[suite][metric]
-            worst = (value["max"] if "max" in limit else value["min"]) if isinstance(value, dict) else value
-            assert worst >= limit.get("min", float("-inf")), f"{suite}.{metric}"
-            assert worst <= limit.get("max", float("inf")), f"{suite}.{metric}"
+            # CI gates the mean of its runs (evals.yml --runs 3), so the baseline's mean must pass.
+            gated = value["mean"] if isinstance(value, dict) else value
+            assert gated >= limit.get("min", float("-inf")), f"{suite}.{metric}"
+            assert gated <= limit.get("max", float("inf")), f"{suite}.{metric}"
