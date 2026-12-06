@@ -120,7 +120,6 @@ Each deploy is a new Cloud Run revision. Roll back in Cloud Run → Manage traff
 
 - [backend/README.md](backend/README.md): code layout, training the model
 - [backend/MODEL_CARD.md](backend/MODEL_CARD.md): what the triage model can and can't do
-- [docs/adr/](docs/adr/): design decisions
 
 **Not a diagnosis.** This app gives general information and points to testing and care. It doesn't replace a clinician.
 
