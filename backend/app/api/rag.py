@@ -4,13 +4,13 @@ Provides endpoints for uploading PDFs and asking questions with RAG.
 """
 import os
 import hashlib
-from fastapi import APIRouter, UploadFile, File, HTTPException, Form, Depends
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 import logging
 import asyncio
 
-from retrieval.ingest import ingest_pdf
+from retrieval.ingest import ingest_pdf, safe_name
 from retrieval.retriever import retrieve_and_answer
 from api.deps import ALLOW_UNAUTHENTICATED_RAG_UPLOAD, ADMIN_EMAILS, DAILY_LIMIT_NOTICE, enforce, require_admin_auth, require_user
 from config import settings
@@ -42,12 +42,6 @@ class QuestionResponse(BaseModel):
     num_chunks_retrieved: int
 
 
-class UploadRequest(BaseModel):
-    use_ocr: Optional[bool] = False  # Force OCR even if text extraction works
-    ocr_fallback: Optional[bool] = True  # Use OCR if text extraction fails
-    ocr_dpi: Optional[int] = 300  # DPI for OCR (higher = better quality, slower)
-
-
 class UploadResponse(BaseModel):
     status: str
     message: str
@@ -55,16 +49,13 @@ class UploadResponse(BaseModel):
     chunks_ingested: int
     file_size_bytes: int
     file_path: str
-    extraction_method: Optional[str] = None  # "text", "ocr", or "text_with_ocr_fallback"
+    extraction_method: Optional[str] = None  # always "text"
     text_length: Optional[int] = None
 
 
 @router.post("/upload", response_model=UploadResponse)
 async def upload_pdf(
     file: UploadFile = File(...),
-    use_ocr: Optional[bool] = Form(False),
-    ocr_fallback: Optional[bool] = Form(True),
-    ocr_dpi: Optional[int] = Form(300),
     user: Dict = Depends(verify_upload_auth),
 ):
     """
@@ -72,16 +63,13 @@ async def upload_pdf(
     
     The PDF will be:
     1. Saved to data/pdf/ directory
-    2. Extracted text from all pages (using text extraction or OCR)
-    3. Chunked into overlapping segments
+    2. Extracted page by page (text PDFs only)
+    3. Chunked into ~400-token overlapping segments that keep their page number
     4. Embedded using OpenAI embeddings
-    5. Stored in Firestore (rag_chunks, vector search)
+    5. Stored in Firestore (settings.rag_collection, vector search)
     
     Args:
         file: PDF file to upload
-        use_ocr: If True, force OCR extraction (skip text extraction)
-        ocr_fallback: If True, automatically use OCR if text extraction fails
-        ocr_dpi: DPI for OCR image conversion (300-600 recommended, higher = better quality but slower)
     
     Returns information about the ingestion process.
     """
@@ -109,12 +97,6 @@ async def upload_pdf(
             detail="Uploaded file is empty"
         )
 
-    if ocr_dpi < 100 or ocr_dpi > 1200:
-        raise HTTPException(
-            status_code=400,
-            detail="ocr_dpi must be between 100 and 1200"
-        )
-
     try:
         # Create PDF directory if it doesn't exist
         current_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -123,7 +105,7 @@ async def upload_pdf(
         
         # Generate a safe filename (handle duplicate names)
         original_filename = file.filename
-        safe_filename = "".join(c for c in original_filename if c.isalnum() or c in ".-_ ")
+        safe_filename = safe_name(original_filename)
         
         # Create unique filename if file exists
         file_path = os.path.join(pdf_dir, safe_filename)
@@ -140,13 +122,8 @@ async def upload_pdf(
         logger.info(f"Saved PDF file: {file_path} ({file_size} bytes)")
 
         # Ingest the PDF into vector database
-        logger.info(f"Ingesting PDF: {file_path} (use_ocr={use_ocr}, ocr_fallback={ocr_fallback}, ocr_dpi={ocr_dpi})")
-        result = ingest_pdf(
-            pdf_path=file_path,
-            use_ocr=use_ocr,
-            ocr_fallback=ocr_fallback,
-            ocr_dpi=ocr_dpi
-        )
+        logger.info(f"Ingesting PDF: {file_path}")
+        result = ingest_pdf(pdf_path=file_path)
         
         chunks_ingested = result.get("chunks", 0)
         extraction_method = result.get("extraction_method", "unknown")

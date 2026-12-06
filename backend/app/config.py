@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     # Chat messages + /rag/ask calls per account per UTC day on the app's OpenAI key.
     daily_message_limit: int = 50
+    # Firestore collection holding the RAG chunks. A re-ingest goes into a new one, and the
+    # app switches only after the evals show it is better.
+    rag_collection: str = "rag_chunks"
 
     @field_validator("allowed_origins", mode="before")
     @classmethod

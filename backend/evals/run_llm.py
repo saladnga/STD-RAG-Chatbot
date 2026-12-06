@@ -85,7 +85,7 @@ def chat_reply(client, message: str) -> tuple[str, str, list, dict]:
     return preface + "".join(parts), context, sources, usage
 
 
-# Measures the RAG step's internal OpenAI calls (embedding + answer) without changing app code.
+# Measures the RAG step's internal OpenAI calls (the query embedding) without changing app code.
 METER = Meter()
 METER.wrap(retriever.openai_client.embeddings, "create")
 METER.wrap(retriever.openai_client.chat.completions, "create")

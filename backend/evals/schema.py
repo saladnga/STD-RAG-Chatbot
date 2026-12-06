@@ -34,7 +34,7 @@ class ExpectedSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     file: str  # exactly as GET /rag/stats lists it
-    pages: list[int] = []  # empty until Phase 3 adds page numbers to chunks
+    pages: list[int] = []  # 1-based PDF page numbers, as stored on each chunk
 
 
 class RagCase(Case):

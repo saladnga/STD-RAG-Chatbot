@@ -6,7 +6,8 @@ Score document retrieval against evals/cases/rag.jsonl.
 Needs the real OpenAI key in app/.env and Google credentials (`gcloud auth application-default login`):
 it searches the live Firestore chunks. Question embeddings are cached in evals/cache/, so re-runs make no OpenAI calls.
 
-Scores are at file level for now. Chunks have no page numbers until Phase 3.
+Scores at file level, plus page_hit@5: a top-5 chunk from an expected (file, page).
+Chunks ingested before page numbers existed have no page, so page_hit@5 is 0 on them.
 """
 
 import hashlib
@@ -67,6 +68,8 @@ def _score():
         files = [chunk["source"] for chunk in chunks]
         prod_files = [c["source"] for c in chunks[:PROD_TOP_K] if c["similarity_score"] >= PROD_THRESHOLD]
         relevant = {source.file for source in case.expected_sources}
+        pages = [f"{c['source']}#{c.get('page')}" for c in chunks]
+        relevant_pages = {f"{s.file}#{p}" for s in case.expected_sources for p in s.pages}
         rows.append(
             {
                 "id": case.id,
@@ -74,8 +77,9 @@ def _score():
                 "recall@5": recall_at_k(files, relevant, K),
                 "rr": reciprocal_rank(files, relevant),
                 "prod_hit": hit_at_k(prod_files, relevant, PROD_TOP_K),
+                "page_hit@5": hit_at_k(pages, relevant_pages, K),
                 "top_similarity": round(chunks[0]["similarity_score"], 3) if chunks else None,
-                "retrieved": files,
+                "retrieved": pages,
             }
         )
 
@@ -84,17 +88,18 @@ def _score():
         "recall@5": mean(r["recall@5"] for r in rows),
         "mrr": mean(r["rr"] for r in rows),
         "prod_hit": mean(r["prod_hit"] for r in rows),
+        "page_hit@5": mean(r["page_hit@5"] for r in rows),
     }
 
-    print(f"{'case':<9} {'hit@5':>5} {'recall':>6} {'rr':>5} {'prod':>5} {'top sim':>7}")
+    print(f"{'case':<9} {'hit@5':>5} {'recall':>6} {'rr':>5} {'prod':>5} {'page':>5} {'top sim':>7}")
     for r in rows:
         print(
             f"{r['id']:<9} {'yes' if r['hit@5'] else 'NO':>5} {r['recall@5']:>6.2f} {r['rr']:>5.2f}"
-            f" {'yes' if r['prod_hit'] else 'NO':>5} {r['top_similarity']!s:>7}"
+            f" {'yes' if r['prod_hit'] else 'NO':>5} {'yes' if r['page_hit@5'] else 'NO':>5} {r['top_similarity']!s:>7}"
         )
     print(f"\n{len(rows)} cases · embedding {EMBEDDING_MODEL}")
     for name, value in summary.items():
-        print(f"  {name:<9} {value:.3f}")
+        print(f"  {name:<10} {value:.3f}")
 
     result = {
         "run_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
