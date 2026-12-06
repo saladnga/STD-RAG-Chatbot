@@ -16,14 +16,15 @@ backend/
 │   │   ├── ws.py           # the chat WebSocket (/ws/chat)
 │   │   ├── sessions.py     # list, rename, delete chats; chat history
 │   │   ├── profile.py      # profile and the user's own OpenAI key
-│   │   └── rag.py          # PDF upload, /rag/ask, /rag/stats
-│   ├── chat/analysis.py    # system prompt, RAG context, ML call, analysis prompt
+│   │   ├── frames.py       # typed WebSocket frames (mirrored in frontend/src/lib/frames.ts)
+│   │   └── rag.py          # PDF upload, /rag/ask, /rag/stats, /rag/pdf/{name}
+│   ├── chat/               # analysis.py: prompts, RAG context, ML call; safety.py: red-flag rules
 │   ├── retrieval/          # Firestore vector search (retriever), PDF ingestion, prompt templates
-│   ├── triage/             # XGBoost model, symptom extraction, EIG, knowledge base, model files
+│   ├── triage/             # train.py, model loader, assess_risk tool (extract.py), model files
 │   ├── prompts/            # every prompt as a .md file
 │   └── data/pdf/           # the source PDFs
-├── scripts/                # offline tools: generate training data, feature spec, label encoder
 ├── evals/                  # retrieval, triage and LLM-judged evals with a baseline and thresholds
+├── MODEL_CARD.md           # what the triage model can and can't do
 ├── tests/                  # pytest, run in CI and before every deploy
 └── test_*.py               # manual benchmarks against a running server (need real credentials)
 ```
