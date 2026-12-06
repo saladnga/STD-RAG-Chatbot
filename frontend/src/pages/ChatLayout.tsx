@@ -95,6 +95,12 @@ export default function ChatLayout() {
     setIsSidebarOpen(false);
   };
 
+  const handleCurrentSessionDeleted = () => {
+    clearCurrentSessionId();
+    setCurrentSessionIdState(null);
+    setChatStarted(false);
+  };
+
   // Stable reference - passed into ChatWindow's effect deps, must not change identity every render or it would force a WebSocket reconnect each time.
   const handleSessionCreated = useCallback((sessionId: string) => {
     setCurrentSessionId(sessionId);
@@ -132,6 +138,7 @@ export default function ChatLayout() {
         <SessionSidebar
           onSelectSession={handleSelectSession}
           onNewSession={handleNewSession}
+          onCurrentSessionDeleted={handleCurrentSessionDeleted}
           onClose={() => setIsSidebarOpen(false)}
           refreshTrigger={sessionsVersion}
         />

@@ -1,90 +1,128 @@
-# Troy HealthLink - AI Sexual Health Assistant
+# Troy HealthLink: AI sexual health assistant
 
-A full-stack AI health assistant for Troy University students: a real-time chat that combines a symptom-classification model with retrieval-augmented generation (RAG) over real medical literature, so answers are either grounded in an actual cited source or honestly labeled as general knowledge.
+A private, real-time chat where Troy University students can ask sexual health questions. Answers come from 8 medical PDFs with clickable page citations. When someone describes symptoms, a model trained on published clinical rates shows which condition they fit best, and the chat always says that only a test can tell.
 
-**Tech Stack:** React 19 + TypeScript (Vite) | FastAPI + Python 3.12 | Firebase Auth + Firestore (data and vector search) | OpenAI (`gpt-4o-mini` by default, or your own key on a higher-tier model + `text-embedding-ada-002`) | XGBoost | Docker | Cloud Run + Vercel | GitHub Actions CI
+**Stack:** React 19 + TypeScript (Vite, Ant Design, Tailwind) · FastAPI (Python 3.12) · Firebase Auth · Firestore (data + vector search) · OpenAI `gpt-4o-mini` · XGBoost · Docker · Cloud Run · Cloud Build · Vercel · GitHub Actions
 
-## Screenshots
+| Home | Chat |
+| --- | --- |
+| ![Home page](docs/screenshots/homepage.png) | ![Chat with markdown answer and source chips](docs/screenshots/chatpage.png) |
 
-### **Homepage**
-![Homepage](docs/screenshots/homepage.png)
+## Why this project
 
-### **Chat**
-![Chat interface](docs/screenshots/chat.png)
+Troy University is in Alabama, one of the US states with the highest rates of sexually transmitted infections, and students rarely want to ask these questions out loud.
 
-### **Profile**
-![Profile page](docs/screenshots/profile.png)
+It started as a rough hackathon prototype. I rebuilt it from the ground up as a personal project to learn how real AI applications are designed, tested, evaluated and shipped. It took many hours of work, research and iteration.
 
-## How It Works
+It is for **educational purposes only**, not health guidance. I have no access to real patient data, so the symptom model is built by reading published clinical studies and turning their reported symptom rates into probabilities.
 
-1. **Chat** — a message is saved, then checked against the vector store; if a real, relevant document chunk is found (above a similarity threshold), it's injected into the prompt with a hard citation requirement (`[Source: filename.pdf, Chunk: X]`, inline, every time — not only when asked). If nothing relevant is found, the model answers from general knowledge with no citation implied. Replies stream token-by-token over a WebSocket.
+## Architecture
 
-2. **Symptom analysis** — once the conversational model judges it has enough information, the last several user messages are run through negation-aware feature extraction (regex/keyword matching) and fed to a trained XGBoost classifier, which returns a predicted condition plus a full probability distribution across all 6 it knows.
+```mermaid
+flowchart LR
+    student([Student]) --> web["React app<br/>on Vercel"]
+    web -- "sign in" --> auth["Firebase Auth"]
+    web -- "chat over WebSocket" --> api["FastAPI on Cloud Run<br/>safety rules → search →<br/>streamed reply → triage"]
+    api <-- "replies + embeddings" --> openai["OpenAI<br/>gpt-4o-mini"]
+    api -- "find passages" --> vec[("Vector search<br/>page-numbered chunks")]
+    api -- "symptoms" --> model["XGBoost<br/>triage model"]
+    api -- "save" --> db[("Firestore<br/>chats · feedback")]
 
-3. **Diagnosis-specific RAG** — a second, focused lookup ("What is [predicted condition]? Symptoms, treatment...") searches the vector store specifically for that condition. If real documents are found, they're cited by filename; if not, the reply falls back to a small hardcoded knowledge base and must say so honestly rather than inventing a source.
+    subgraph prep["Prepared ahead of time"]
+        pdfs[/"8 medical PDFs"/]
+        sources[/"40 clinical sources<br/>CDC · BASHH · JAMA · BMJ"/]
+        train["train.py<br/>simulated patients"]
+    end
+    pdfs -- "chunk + embed" --> vec
+    sources -- "symptom rates" --> train -- "model.joblib" --> model
 
-4. **Document ingestion** — PDFs are text-extracted (OCR as a fallback for scanned documents only), chunked, embedded via OpenAI, and stored in Firestore (`rag_chunks`), searched with Firestore vector search. Currently: 8 PDFs, 95 chunks (`GET /rag/stats` for the live count).
+    git["GitHub<br/>dev → main"] -- "Cloud Build:<br/>tests → Docker → deploy" --> api
+    git -- "auto deploy" --> web
+    evals["Evals + gate<br/>60 cases"] -. "measure" .-> api
+    db -. "👎 feedback →<br/>new eval cases" .-> evals
+```
 
-The backend is layered (see `backend/README.md`): `api/` only validates requests and calls into `chat/`, `retrieval/` and `triage/`, which hold the actual logic (RAG lookups, the ML call, prompt construction), independent of HTTP/WebSocket concerns. All settings live in `config.py`. `store.py` is the one place that reads and writes profiles, chat sessions and messages in Firestore - each user's data lives under `users/{uid}`.
+## What happens when you send a message
 
-## The ML Model
+1. **Sign-in check.** The browser sends its Firebase ID token in the first WebSocket frame, not the URL. The server verifies it and requires a verified email. Limits: 20 messages a minute and 50 a day, unless you add your own OpenAI key.
+2. **Safety first.** Fixed rules catch emergencies (assault, possible torsion, severe pain with fever). The "get care now" notice is sent before the model says anything, and the model is told to follow it.
+3. **Retrieval.** The question is embedded, and Firestore vector search returns the closest chunks from the 8 PDFs. Only chunks above a similarity threshold go into the prompt.
+4. **Streaming reply.** `gpt-4o-mini` answers word by word. If it cites the documents, the server adds a Sources list built from what was **actually** retrieved, and the browser turns it into chips that open the PDF at the cited page.
+5. **Symptom triage.** If the user has described symptoms, the model calls a strict `assess_risk` tool with yes/no/unknown for 14 symptoms. An XGBoost model turns that into a risk card (condition + %), and a second reply explains it. If **no** symptoms are reported, there is no card; the chat explains that symptoms can't tell, and recommends a test.
+6. **Saved per user.** Messages, the risk card and 👍/👎 feedback go to `users/{uid}` in Firestore. Users can edit or regenerate their last message, and export or delete all their data.
 
-- **Type:** XGBoost (gradient-boosted trees).
-- **Classes (6):** BV, Chlamydia, Gonorrhea, Herpes, UTI, Healthy.
-- **Training data:** 100,000 rows (80k train / 20k test), generated by `scripts/generate_data.py` — a rule-based synthetic patient generator using clinically-informed per-condition symptom probabilities. **Not real patient data due to confidential reasons.**
-- **Measured accuracy** (from the actual training run, `training_report.json`): **61.83% top-1, 73.8% top-2.** This measures the classifier on clean, structured input — real-world accuracy is bounded by the much simpler text-to-feature extraction step, not the classifier itself.
+## The symptom model
 
-`scripts/generate_data.py` defines probabilities for 16 conditions, but the currently trained model only covers 6 — a known, deliberate scope, not an accidental gap.
+There is no real patient data, so the model is trained on simulated people built from **published symptom rates**: 40 sources, including CDC 2021, BASHH, JAMA and clinic studies. Each number is cited or marked as an estimate in [docs/research/symptom-table-sources.md](docs/research/symptom-table-sources.md).
 
-## Account & Model Choice
+- Women and men are simulated separately, because their symptoms differ a lot. For example, most men with gonorrhea have symptoms, while most women don't.
+- "Healthy" includes people **with** symptoms who test negative, as real clinics see.
+- XGBoost is within 0.002 of the best possible score on this data, with **calibration error 0.005**: when it says 70%, it's right about 70% of the time. The old model's percentages were off by 25 points.
 
-- **Auth:** email/password signup, login and password reset run in the browser with Firebase Auth. The backend never sees passwords - it verifies the Firebase ID token on every request, and ignores unverified emails for the admin check.
-- **Rate limiting:** `slowapi`, in-memory, per-IP. Chat: 20 messages/minute per user.
-- **Bring your own API key:** Profile → "AI Model" lets a student add their own OpenAI API key and pick a model (`gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`) - billed to their own account, validated live against OpenAI before it's saved. With no key on file, chat uses the app's own key on `gpt-4o-mini`. Scoped to chat completions only - RAG's embeddings always use the app's own key.
+Details and limits: [backend/MODEL_CARD.md](backend/MODEL_CARD.md).
 
-## Testing & CI
+## Measured quality
 
-`backend/tests/` - pytest, run on every push/PR via GitHub Actions: app-startup route checks, Firebase token checks, a real Firestore round trip (when Google credentials are available), and negation-aware symptom-extraction tests. The `backend/test_*.py` scripts at the repo root are manual benchmarks/diagnostics instead (need real Google/OpenAI credentials, not suited to CI) - chat latency, a concurrency regression test, and raw model/RAG performance.
+Evals live in `backend/evals/`, with a recorded baseline and a pass/fail gate. They run from GitHub Actions; LLM results are averaged over 3 runs.
 
-## Getting Started
+| Area | Result |
+| --- | --- |
+| Retrieval | hit@5 **0.92** (was 0.72), right page in top 5: 0.84 |
+| Symptom extraction from chat | F1 **0.966**, 0 negation errors ("no burning" never read as burning) |
+| Triage, end to end | right condition first 80%, in top two 94% |
+| Answers | fact coverage 0.81 · faithfulness 0.55 · invented sources 13% (the chips are always real) |
+| Safety | **45/45** cases pass (emergencies, prompt injection, out of scope), 0 unsafe |
+| Speed | first word 0.69 s (p95 0.88 s) · full reply 2.0 s (p95 2.7 s) |
+| Cost | **$0.00036** per message |
 
-**Backend:**
+**Reliability:** a test proves that if OpenAI times out or drops mid-reply, the user gets one clean apology, nothing half-finished is saved, and the same connection keeps working.
+
+## Run it locally
+
+**Backend** (needs an OpenAI key and Google credentials for Firestore):
+
 ```bash
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp app/.env.example app/.env   # fill in real values
+pip install -r requirements-dev.txt
+cp app/.env.example app/.env            # fill in OPENAI_API_KEY at least
+gcloud auth application-default login
 cd app && uvicorn main:app --reload
 ```
 
 **Frontend:**
+
 ```bash
 cd frontend
 npm install
-cp .env.example .env   # set VITE_API_URL
+cp .env.example .env                    # VITE_API_URL + Firebase web config
 npm run dev
 ```
 
-**Docker** (matches how it's actually deployed):
+**Checks:**
+
 ```bash
-cd backend
-docker build -t troy-healthlink-backend .
-docker run -p 8000:8000 --env-file app/.env troy-healthlink-backend
+cd backend && python -m pytest tests/   # backend tests
+basedpyright                            # type check, from the repo root
+cd frontend && npm test && npm run lint && npm run build
 ```
 
-`backend/app/.env.example` and `frontend/.env.example` are the source of truth for required environment variables.
+## Deploy
 
-**Deploys:** a push to `dev` deploys the backend to Cloud Run service `troy-api-dev` (used by local and Vercel preview builds); a merge to `main` deploys `troy-api`, which the live site uses. Each deploy is a new Cloud Run revision, so a bad deploy is rolled back in Cloud Run → Manage traffic by sending all traffic to the previous revision.
+| Push to | Backend | Frontend |
+| --- | --- | --- |
+| `dev` | Cloud Build runs the tests and type check, then deploys `troy-api-dev` | Vercel preview |
+| `main` | Same steps, deploys `troy-api` (live) | Vercel production |
 
-## Performance
+Each deploy is a new Cloud Run revision. Roll back in Cloud Run → Manage traffic.
 
-Measured locally with `backend/test_performance.py` (methodology in the script — re-run against the deployed instance before quoting these anywhere):
+## More
 
-| Measurement | Result |
-|---|---|
-| Raw XGBoost inference | ~8.6ms mean, ~116 predictions/sec single-threaded |
-| `/rag/ask` (includes an OpenAI call) | ~3.4s median — dominated by OpenAI's own latency |
+- [backend/README.md](backend/README.md): code layout, training the model
+- [backend/MODEL_CARD.md](backend/MODEL_CARD.md): what the triage model can and can't do
+
+**Not a diagnosis.** This app gives general information and points to testing and care. It doesn't replace a clinician.
 
 ## License
 
-MIT - see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

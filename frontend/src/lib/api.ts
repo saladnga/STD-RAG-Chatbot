@@ -18,7 +18,10 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
 }
 
 // Set a key (+ model), or omit apiKey to change just the model when a key already exists. Never returns the raw key back.
-export async function setOpenaiKey(apiKey: string | undefined, model: string) {
+export async function setOpenaiKey(
+  apiKey: string | undefined,
+  model: string | undefined,
+) {
   const res = await apiFetch("/auth/openai-key", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -26,6 +29,12 @@ export async function setOpenaiKey(apiKey: string | undefined, model: string) {
   });
   const data = await res.json();
   return { ok: res.ok, data };
+}
+
+// The chat models the saved key can use, live from OpenAI.
+export async function listOpenaiModels(): Promise<string[]> {
+  const res = await apiFetch("/auth/openai-models");
+  return res.ok ? (await res.json()).models : [];
 }
 
 export async function clearOpenaiKey() {

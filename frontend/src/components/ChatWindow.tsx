@@ -276,7 +276,7 @@ function AssistantBody({ content, assessment }: { content: string; assessment?: 
                 target="_blank"
                 rel="noreferrer"
                 title={s.name}
-                className="inline-flex items-center gap-1 max-w-full rounded-sm border border-troy-line bg-troy-clinic px-2 py-1 text-xs text-troy-ink hover:border-troy-red hover:text-troy-red"
+                className="inline-flex items-center gap-1 max-w-full border border-troy-line bg-troy-clinic px-2 py-1 text-xs text-troy-ink hover:border-troy-red hover:text-troy-red"
               >
                 <span className="font-mono text-troy-red">{i + 1}</span>
                 <span className="truncate max-w-[14rem]">{s.name.replace(/\.pdf$/i, "")}</span>
@@ -308,7 +308,7 @@ function ActionButton({
       disabled={disabled}
       aria-label={label}
       title={label}
-      className="p-1.5 rounded-sm hover:bg-troy-surface hover:text-troy-ink disabled:hover:bg-transparent disabled:cursor-default transition-colors"
+      className="p-1.5 hover:bg-troy-surface hover:text-troy-ink disabled:hover:bg-transparent disabled:cursor-default transition-colors"
     >
       {children}
     </button>
@@ -324,7 +324,7 @@ function EditBox({ initial, onSave, onCancel }: { initial: string; onSave: (text
         onChange={(e) => setText(e.target.value)}
         autoFocus
         rows={3}
-        className="w-full bg-white/10 text-white rounded-sm p-2 resize-y focus:outline-none"
+        className="w-full bg-white/10 text-white p-2 resize-y focus:outline-none"
       />
       <div className="flex justify-end gap-2 mt-2 text-sm">
         <button onClick={onCancel} className="px-3 py-1 text-white/80 hover:text-white">
@@ -332,7 +332,7 @@ function EditBox({ initial, onSave, onCancel }: { initial: string; onSave: (text
         </button>
         <button
           onClick={() => text.trim() && onSave(text.trim())}
-          className="px-3 py-1 bg-white text-troy-red rounded-sm hover:bg-troy-clinic"
+          className="px-3 py-1 bg-white text-troy-red hover:bg-troy-clinic"
         >
           Send
         </button>

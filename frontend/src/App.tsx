@@ -12,6 +12,7 @@ const Profile = lazy(() => import("./pages/Profile"));
 const ChatLayout = lazy(() => import("./pages/ChatLayout"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const NotFound = lazy(() => import("./pages/NotFound"));
+const About = lazy(() => import("./pages/About"));
 
 function App() {
   return (
@@ -31,7 +32,7 @@ function App() {
           colorLink: "#c8102e",
           colorLinkHover: "#a00d25",
           colorLinkActive: "#a00d25",
-          borderRadius: 2,
+          borderRadius: 0,
           fontFamily: "'Mona Sans Variable', system-ui, sans-serif",
         },
       }}
@@ -59,6 +60,7 @@ function App() {
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/chat" element={<ChatLayout />} />
               <Route path="/profile" element={<Profile />} />
+              <Route path="/about" element={<About />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

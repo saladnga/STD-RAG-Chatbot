@@ -21,13 +21,6 @@ interface ProfileFieldProps {
   required?: boolean;
 }
 
-const fieldClass = (active: boolean) =>
-  `w-full border-2 rounded-xl px-4 py-3 text-lg transition-all duration-200 ${
-    active
-      ? "border-troy-line focus:border-troy-red focus:ring-2 focus:ring-troy-red/20"
-      : "bg-troy-clinic border-troy-line cursor-not-allowed"
-  }`;
-
 export default function ProfileField({
   label,
   name,
@@ -44,10 +37,10 @@ export default function ProfileField({
 
   return (
     <div>
-      <label className="block text-base font-medium text-troy-ink mb-2">
+      <label className="field-label">
         {label}
         {required && " *"}
-        {hint && <span className="text-xs text-troy-ink/60 ml-1">{hint}</span>}
+        {hint && <span className="normal-case tracking-normal ml-1">{hint}</span>}
       </label>
       {options ? (
         <Select
@@ -71,7 +64,7 @@ export default function ProfileField({
           onChange={onChange}
           disabled={!active}
           placeholder={placeholder}
-          className={fieldClass(active)}
+          className="field"
         />
       )}
     </div>

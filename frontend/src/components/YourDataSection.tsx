@@ -63,13 +63,13 @@ export default function YourDataSection() {
         <button
           onClick={download}
           disabled={busy}
-          className="px-4 py-2 border border-troy-line text-troy-ink rounded-xl hover:border-troy-red disabled:opacity-40"
+          className="btn-secondary"
         >
           Download my data
         </button>
 
         <div className="space-y-2">
-          <label htmlFor="delete-password" className="block text-sm text-troy-ink/70">
+          <label htmlFor="delete-password" className="field-label">
             To delete your account, enter your password
           </label>
           <div className="flex flex-wrap gap-2">
@@ -79,12 +79,12 @@ export default function YourDataSection() {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="flex-1 min-w-0 px-3 py-2 border border-troy-line rounded-xl bg-transparent text-troy-ink"
+              className="field flex-1 min-w-0 w-auto"
             />
             <button
               onClick={confirmDelete}
               disabled={busy || !password}
-              className="px-4 py-2 bg-troy-red text-white rounded-xl hover:bg-troy-dark disabled:opacity-40"
+              className="btn-primary"
             >
               Delete account
             </button>

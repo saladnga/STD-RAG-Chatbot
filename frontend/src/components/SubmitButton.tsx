@@ -13,11 +13,7 @@ export default function SubmitButton({
     <button
       type="submit"
       disabled={loading}
-      className={`w-full py-3 text-lg rounded-lg font-semibold text-white transition ${
-        loading
-          ? "bg-troy-dark cursor-not-allowed"
-          : "bg-troy-red hover:bg-troy-dark"
-      }`}
+      className="btn-primary w-full"
     >
       {loading ? loadingText : children}
     </button>
