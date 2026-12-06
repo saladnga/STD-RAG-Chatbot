@@ -336,8 +336,9 @@ def test_sources_footer_only_when_the_reply_cites_a_document(client, monkeypatch
     ws.__exit__(None, None, None)
 
 
-def test_retry_regenerates_and_edit_replaces_the_last_question(client):
-    llm = chat.openai_client
+def test_retry_regenerates_and_edit_replaces_the_last_question(client, monkeypatch):
+    llm = EchoLLM()
+    monkeypatch.setattr(chat, "openai_client", llm)
     ws, conn = _signed_in(client)
     conn.send_json({"type": "message", "text": "hello"})
     _reply(conn)

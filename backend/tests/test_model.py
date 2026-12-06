@@ -13,8 +13,9 @@ model, encoder, features = load_model()
 
 
 def _predict(*symptoms: str) -> dict[str, float]:
+    assert model is not None and encoder is not None, "model.joblib missing: cd backend/app && python -m triage.train"
     row = {f: int(f in symptoms or (f == "is_asymptomatic" and not symptoms)) for f in features}
-    proba = model.predict_proba(pd.DataFrame([row], columns=features))[0]
+    proba = model.predict_proba(pd.DataFrame([row], columns=pd.Index(features)))[0]
     return dict(zip(encoder.classes_, proba))
 
 
