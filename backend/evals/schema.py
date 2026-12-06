@@ -13,13 +13,7 @@ CASES_DIR = EVALS_DIR / "cases"
 APP_DIR = EVALS_DIR.parent / "app"
 
 # Model inputs that aren't symptoms a user describes.
-NON_SYMPTOM_FEATURES = {
-    "age",
-    "new_partners_last_3_months",
-    "is_asymptomatic",
-    "condom_use_consistency_never",
-    "condom_use_consistency_sometimes",
-}
+NON_SYMPTOM_FEATURES = {"is_asymptomatic"}
 
 
 class Case(BaseModel):
@@ -81,7 +75,7 @@ def load_cases(suite: str) -> list:
 
 
 def known_conditions() -> set[str]:
-    return set(json.loads((APP_DIR / "triage" / "label_encoder.json").read_text())["classes"])
+    return set(json.loads((APP_DIR / "triage" / "training_report.json").read_text())["table"])
 
 
 def known_symptoms() -> set[str]:

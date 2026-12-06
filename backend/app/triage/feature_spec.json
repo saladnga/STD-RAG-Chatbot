@@ -1,10 +1,5 @@
 {
-  "description": "Exact ordered list of feature columns used during training. Order must match 1:1 during inference.",
-  "version": "1.0",
-  "num_features": 18,
   "features": [
-    "age",
-    "new_partners_last_3_months",
     "is_asymptomatic",
     "dysuria",
     "discharge_thin",
@@ -18,35 +13,6 @@
     "odor_fishy",
     "urinary_frequency",
     "urinary_urgency",
-    "fever",
-    "condom_use_consistency_never",
-    "condom_use_consistency_sometimes"
-  ],
-  "feature_types": {
-    "symptom_features": [
-      "is_asymptomatic",
-      "dysuria",
-      "discharge_thin",
-      "spotting",
-      "discharge_thick",
-      "discharge_yellow_green",
-      "itching",
-      "abdominal_pain",
-      "ulcers_painful",
-      "ulcer_painless",
-      "odor_fishy",
-      "urinary_frequency",
-      "urinary_urgency",
-      "fever"
-    ],
-    "demographic_features": [
-      "age"
-    ],
-    "behavioral_features": [
-      "new_partners_last_3_months",
-      "condom_use_consistency_never",
-      "condom_use_consistency_sometimes"
-    ]
-  },
-  "timestamp": "2026-08-09T11:13:39.716906"
+    "fever"
+  ]
 }

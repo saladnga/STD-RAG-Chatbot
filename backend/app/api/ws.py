@@ -10,7 +10,7 @@ from fastapi import WebSocket, WebSocketDisconnect, APIRouter, Query
 from pydantic import BaseModel, ValidationError
 import asyncio
 import limits
-from api.frames import Auth, Delta, Done, Error, Message, Notice, Session, Stop, client_frame
+from api.frames import Assessment, Auth, Delta, Done, Error, Message, Notice, Retry, Session, Stop, client_frame
 from llm import async_client, DEFAULT_CHAT_MODEL
 from api.deps import DAILY_LIMIT_NOTICE, limiter, verify_user_token
 from config import settings
@@ -23,11 +23,12 @@ from store import (
     get_user_openai_settings,
     get_profile,
     use_daily_message,
+    delete_last_exchange,
 )
 from api.profile import DEFAULT_CUSTOM_MODEL, ALLOWED_CUSTOM_MODELS
 from triage.model import load_feature_spec
 from chat.safety import urgent_notice, urgent_system_message
-from triage.extract import ASSESS_RISK_TOOL, report_from_arguments
+from triage.extract import ASSESS_RISK_TOOL, NO_SYMPTOMS_REPLY, has_symptoms, report_from_arguments
 from chat.analysis import (
     SOURCES_HEADING,
     sources_list,
@@ -166,7 +167,8 @@ async def _process_user_message(
             # A real, backend-built citation list from what was actually retrieved - this
             # reply streamed live, so an inline [Source: ...] the model wrote itself can't be
             # verified before it's sent. This block is always accurate even if that wasn't.
-            sources_text = sources_list(rag_sources_for_chat)
+            # Only when the reply cites the documents: retrieval finds something even for "hello".
+            sources_text = sources_list(rag_sources_for_chat) if "[Source:" in ai_response else ""
             if sources_text:
                 await send_delta(sources_text)
                 ai_response += sources_text
@@ -182,6 +184,14 @@ async def _process_user_message(
     if report is None:
         await save_message(current_session_id, user_id, "assistant", ai_response)
         messages["messages"].append({"role": "assistant", "content": ai_response})
+    elif not has_symptoms(report):
+        # With no symptoms the model can't tell infection from health (MODEL_CARD.md: the best
+        # possible model is right 27% of the time), so no risk card: just the honest answer.
+        await send_delta(("\n\n" if ai_response else "") + NO_SYMPTOMS_REPLY)
+        await _send(websocket, Done())
+        reply = (ai_response + "\n\n" if ai_response else "") + NO_SYMPTOMS_REPLY
+        await save_message(current_session_id, user_id, "assistant", reply)
+        messages["messages"].append({"role": "assistant", "content": reply})
     else:
         if not model or not label_encoder:
             await _send_notice(
@@ -202,6 +212,8 @@ async def _process_user_message(
         prediction_class_name, confidence, class_probability = await run_ml_prediction(
             report, model, label_encoder, feature_columns
         )
+        assessment = Assessment(condition=prediction_class_name, confidence=round(float(confidence), 1))
+        await _send(websocket, assessment)
 
         symptoms_text = " ".join(
             [
@@ -258,7 +270,10 @@ async def _process_user_message(
         # Save AI reply with sources
         # Any text the model wrote before calling the tool was already shown; keep it in the saved reply.
         final_response = (ai_response + "\n\n" if ai_response else "") + final_response
-        await save_message(current_session_id, user_id, "assistant", final_response)
+        await save_message(
+            current_session_id, user_id, "assistant", final_response,
+            assessment=assessment.model_dump(exclude={"type"}),
+        )
         messages["messages"].append({"role": "assistant", "content": final_response})
 
     # Safely update message count
@@ -408,14 +423,26 @@ async def health_chat(websocket: WebSocket, session_id: str = Query(None)):
                 if reply_task and not reply_task.done():
                     reply_task.cancel()
                 continue
-            if not isinstance(frame, Message):  # a second auth frame
+            if isinstance(frame, Auth):
                 await _send(websocket, Error(code="bad_frame", message="Already signed in."))
                 continue
             if reply_task and not reply_task.done():
                 await _send(websocket, Error(code="busy", message="Still answering. Press Stop or wait for the reply."))
                 continue
 
-            user_input = frame.text
+            if isinstance(frame, Retry):
+                # Regenerate / edit: forget the last question and its answer, then ask again.
+                history = messages["messages"]
+                last_user = next((i for i in range(len(history) - 1, 0, -1) if history[i]["role"] == "user"), None)
+                if last_user is None:
+                    await _send(websocket, Error(code="bad_frame", message="Nothing to retry."))
+                    continue
+                user_input = frame.text or history[last_user]["content"]
+                del history[last_user:]
+                await delete_last_exchange(user_id, current_session_id)
+                active_connections[current_session_id]["message_count"] -= 1
+            else:
+                user_input = frame.text
             if len(user_input) > MAX_MESSAGE_LENGTH:
                 await _send_notice(
                     websocket,

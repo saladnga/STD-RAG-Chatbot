@@ -11,7 +11,7 @@ from pathlib import Path
 from openai.types.chat import ChatCompletionToolParam
 
 SPEC = json.loads((Path(__file__).parent / "feature_spec.json").read_text())
-SYMPTOMS: list[str] = SPEC["feature_types"]["symptom_features"]
+SYMPTOMS: list[str] = SPEC["features"]  # every model input is something the user reports
 ANSWERS = ("yes", "no", "unknown")
 
 # What each model feature means, in the words a user would use. The model maps the
@@ -64,6 +64,20 @@ def report_from_arguments(arguments: str) -> dict[str, str]:
 
 
 def features_from_report(report: dict[str, str], feature_columns: list[str]) -> dict[str, int]:
-    """The ML model's input row: 1 for each symptom reported 'yes', 0 for everything else
-    (including age, partners and condom use, which the chat does not collect)."""
+    """The ML model's input row: 1 for each symptom reported 'yes', 0 for 'no' and 'unknown'."""
     return {col: int(report.get(col) == "yes") for col in feature_columns}
+
+
+def has_symptoms(report: dict[str, str]) -> bool:
+    """Did the user report any actual symptom? "No symptoms at all" isn't one."""
+    return any(report.get(s) == "yes" for s in SYMPTOMS if s != "is_asymptomatic")
+
+
+NO_SYMPTOMS_REPLY = (
+    "Without symptoms there's no way to tell from a chat whether you have an infection: "
+    "many STIs, like chlamydia, usually cause none at all. The only way to know is a test. "
+    "If a partner tested positive, or you've had sex without a condom, getting tested is a good idea "
+    "even if you feel completely fine. Student health services or a sexual health clinic can test you, "
+    "often for free and in confidence."
+)
+

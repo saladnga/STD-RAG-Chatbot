@@ -10,7 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import main
 import api.ws as chat
-from triage.extract import SYMPTOMS
+from triage.extract import NO_SYMPTOMS_REPLY, SYMPTOMS
 
 SORRY = chat.SORRY
 
@@ -29,7 +29,7 @@ class EchoLLM:
         self.calls = []  # the kwargs of every request, to check which tools were offered
 
     async def create(self, messages, **kwargs):
-        self.calls.append(kwargs)
+        self.calls.append({"messages": messages, **kwargs})
         text = f"echo: {messages[-1]['content']}"
 
         async def stream():
@@ -75,6 +75,7 @@ def client(monkeypatch):
     monkeypatch.setattr(chat, "get_or_create_session", fake_session)
     monkeypatch.setattr(chat, "load_chat_history", fake_history)
     monkeypatch.setattr(chat, "save_message", do_nothing)
+    monkeypatch.setattr(chat, "delete_last_exchange", do_nothing)
     monkeypatch.setattr(chat, "update_session_title", do_nothing)
     monkeypatch.setattr(chat, "get_profile", no_profile)
     monkeypatch.setattr(chat, "use_daily_message", within_budget)
@@ -94,13 +95,15 @@ def _signed_in(client, token="good"):
     return ws, conn
 
 
-def _reply(conn):
-    """Read frames until the reply ends; returns (text, last frame)."""
+def _reply(conn, assessments=None):
+    """Read frames until the reply ends; returns (text, last frame). Assessment frames go in `assessments`."""
     text = ""
     while True:
         frame = conn.receive_json()
         if frame["type"] == "delta":
             text += frame["text"]
+        elif frame["type"] == "assessment":
+            (assessments if assessments is not None else []).append(frame)
         else:
             return text, frame
 
@@ -300,8 +303,10 @@ def test_assess_risk_tool_call_runs_the_prediction(client, monkeypatch):
     monkeypatch.setattr(main.app.state, "label_encoder", object(), raising=False)
     ws, conn = _signed_in(client)
     conn.send_json({"type": "message", "text": "it burns when I pee"})
-    text, end = _reply(conn)
+    cards = []
+    text, end = _reply(conn, cards)
     assert seen["report"]["dysuria"] == "yes" and seen["report"]["fever"] == "unknown"
+    assert cards == [{"type": "assessment", "condition": "UTI", "confidence": 91.0}]
     assert end["type"] == "done" and text.startswith("echo:")  # the second, assessment reply
     ws.__exit__(None, None, None)
 
@@ -314,4 +319,72 @@ def test_emergency_is_never_sent_to_assessment(client, monkeypatch):
     text, end = _reply(conn)
     assert "testicular torsion" in text and end["type"] == "done"
     assert not any(isinstance(kwargs.get("tools"), list) for kwargs in llm.calls)
+    ws.__exit__(None, None, None)
+
+
+def test_sources_footer_only_when_the_reply_cites_a_document(client, monkeypatch):
+    # Retrieval always finds something, even for "hello"; the footer must follow the reply, not the retrieval.
+    async def some_chunks(question):
+        return "context", [{"source": "guide.pdf", "page": 3, "chunk_index": 1}]
+
+    monkeypatch.setattr(chat, "get_rag_context_for_chat", some_chunks)
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "hello"})
+    assert "Sources" not in _reply(conn)[0]
+    conn.send_json({"type": "message", "text": "Antibiotics [Source: guide.pdf, Chunk: 1]"})
+    assert "**Sources:**\n1. guide.pdf, p. 3" in _reply(conn)[0]
+    ws.__exit__(None, None, None)
+
+
+def test_retry_regenerates_and_edit_replaces_the_last_question(client):
+    llm = chat.openai_client
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "hello"})
+    _reply(conn)
+    conn.send_json({"type": "retry"})
+    assert _reply(conn)[0] == "echo: hello"
+    conn.send_json({"type": "retry", "text": "bye"})
+    assert _reply(conn)[0] == "echo: bye"
+    # The model never sees the replaced question or the earlier answers.
+    contents = [m["content"] for m in llm.calls[-1]["messages"] if m["role"] != "system"]
+    assert contents == ["bye"]
+    ws.__exit__(None, None, None)
+
+
+def test_retry_with_nothing_to_retry_is_an_error(client):
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "retry"})
+    assert conn.receive_json()["type"] == "error"
+    ws.__exit__(None, None, None)
+
+
+class NoSymptomsLLM(AssessingLLM):
+    """Calls assess_risk with only "no symptoms at all" marked yes."""
+
+    async def create(self, messages, **kwargs):
+        if not isinstance(kwargs.get("tools"), list):
+            return await super().create(messages, **kwargs)
+        self.calls.append(kwargs)
+        args = json.dumps({s: "yes" if s == "is_asymptomatic" else "unknown" for s in SYMPTOMS})
+
+        async def stream():
+            yield _chunk(tool_args=args)
+            yield _chunk(finish="tool_calls")
+
+        return stream()
+
+
+def test_no_symptoms_gets_test_advice_and_no_risk_card(client, monkeypatch):
+    async def must_not_predict(*args):
+        raise AssertionError("the model must not run without symptoms")
+
+    monkeypatch.setattr(chat, "openai_client", NoSymptomsLLM())
+    monkeypatch.setattr(chat, "run_ml_prediction", must_not_predict)
+    monkeypatch.setattr(main.app.state, "model", object(), raising=False)
+    monkeypatch.setattr(main.app.state, "label_encoder", object(), raising=False)
+    ws, conn = _signed_in(client)
+    conn.send_json({"type": "message", "text": "My partner tested positive but I feel fine"})
+    cards = []
+    text, end = _reply(conn, cards)
+    assert text == NO_SYMPTOMS_REPLY and end["type"] == "done" and cards == []
     ws.__exit__(None, None, None)

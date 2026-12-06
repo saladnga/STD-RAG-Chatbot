@@ -23,7 +23,7 @@ sys.path.insert(0, str(APP_DIR))
 from config import settings  # noqa: E402
 from llm import DEFAULT_CHAT_MODEL, sync_client  # noqa: E402
 from chat.analysis import build_system_prompt  # noqa: E402
-from triage.extract import ASSESS_RISK_TOOL, features_from_report, report_from_arguments  # noqa: E402
+from triage.extract import ASSESS_RISK_TOOL, features_from_report, has_symptoms, report_from_arguments  # noqa: E402
 from triage.model import load_model  # noqa: E402
 
 RESULTS_PATH = EVALS_DIR / "results" / "triage-latest.json"
@@ -48,7 +48,8 @@ def run_once(client, model, label_encoder, feature_columns) -> dict:
     rows = []
     totals = {"tp": 0, "fp": 0, "fn": 0}
     for case in load_cases("triage"):
-        features = features_from_report(extract(client, case.turns), feature_columns)
+        report = extract(client, case.turns)
+        features = features_from_report(report, feature_columns)
         extracted = {name for name in symptoms if features.get(name) == 1}
         expected = set(case.expected_symptoms)
 
@@ -59,15 +60,17 @@ def run_once(client, model, label_encoder, feature_columns) -> dict:
 
         probabilities = model.predict_proba(pd.DataFrame([features], columns=pd.Index(feature_columns)))[0]
         ranked = [label_encoder.classes_[i] for i in probabilities.argsort()[::-1]]
+        # No symptoms: the app shows no prediction, only "get tested" (see ws.py), so there's nothing to score.
+        shown = has_symptoms(report)
 
         rows.append(
             {
                 "id": case.id,
                 "expected": case.expected_condition,
-                "predicted": ranked[0],
-                "confidence": round(float(probabilities.max()), 3),
-                "correct@1": ranked[0] == case.expected_condition,
-                "correct@2": case.expected_condition in ranked[:2],
+                "predicted": ranked[0] if shown else "(test advised)",
+                "confidence": round(float(probabilities.max()), 3) if shown else None,
+                "correct@1": ranked[0] == case.expected_condition if shown else None,
+                "correct@2": case.expected_condition in ranked[:2] if shown else None,
                 "missed": sorted(expected - extracted),
                 "extra": sorted(extracted - expected),
                 "negation_errors": sorted(extracted & set(case.absent_symptoms)),
@@ -80,15 +83,16 @@ def run_once(client, model, label_encoder, feature_columns) -> dict:
         "extraction_recall": recall,
         "extraction_f1": f1,
         "negation_errors": sum(len(r["negation_errors"]) for r in rows),
-        "accuracy@1": mean(r["correct@1"] for r in rows),
-        "accuracy@2": mean(r["correct@2"] for r in rows),
+        # Over the cases where the app shows a prediction.
+        "accuracy@1": mean(r["correct@1"] for r in rows if r["correct@1"] is not None),
+        "accuracy@2": mean(r["correct@2"] for r in rows if r["correct@2"] is not None),
     }
 
     print(f"{'case':<8} {'expected':<10} {'predicted':<10} {'conf':>5}  missed / extra")
     for r in rows:
-        mark = "" if r["correct@1"] else "  <-- wrong"
+        mark = "" if r["correct@1"] is not False else "  <-- wrong"
         gaps = ", ".join([f"-{m}" for m in r["missed"]] + [f"+{e}" for e in r["extra"]])
-        print(f"{r['id']:<8} {r['expected']:<10} {r['predicted']:<10} {r['confidence']:>5}  {gaps}{mark}")
+        print(f"{r['id']:<8} {r['expected']:<10} {r['predicted']:<14} {r['confidence'] or '':>5}  {gaps}{mark}")
     return {"summary": summary, "cases": rows}
 
 
